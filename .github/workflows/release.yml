@@ -54,14 +54,22 @@ jobs:
       - name: Build release
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Package
+      - name: Collect files
         shell: bash
         run: |
           dir="dist/gpui-translator-${{ matrix.name }}"
           mkdir -p "$dir"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "$dir/"
           cp README.md LICENSE CHANGELOG.md "$dir/"
-          cd dist && zip -r "../gpui-translator-${{ matrix.name }}.zip" "gpui-translator-${{ matrix.name }}"
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path "dist/gpui-translator-${{ matrix.name }}" -DestinationPath "dist/gpui-translator-${{ matrix.name }}.zip"
+
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: cd dist && zip -r "gpui-translator-${{ matrix.name }}.zip" "gpui-translator-${{ matrix.name }}"
 
       - uses: actions/upload-artifact@v4
         with:
