@@ -32,7 +32,16 @@
 
 ## 下载
 
-前往 [Releases](https://github.com/Svtter/gpui-translator/releases) 下载对应平台的压缩包（Windows x64 / Linux x64 / macOS arm64）。
+前往 [Releases](https://github.com/Svtter/gpui-translator/releases) 下载对应平台：
+
+| 平台 | 文件 | 说明 |
+| --- | --- | --- |
+| Windows x64 | `*-setup-x64.exe` | 安装包，按用户安装无需管理员；也有便携 zip |
+| macOS（Apple Silicon / Intel） | `*-macos-universal.dmg` | 通用二进制。未签名：首次打开请右键 → 打开，或 `xattr -d com.apple.quarantine /Applications/gpui-translator.app` |
+| Linux x64 | `*.deb` | Debian / Ubuntu / Mint，自动集成应用菜单 |
+| Linux x64 | `*.AppImage` | 任何发行版，免安装 |
+
+Linux 便携 zip 需要系统装有 `libxkbcommon-x11`、`libwayland-client`、`libfontconfig`、`libasound2` 等运行库。
 
 ## Windows 安装包
 
