@@ -83,6 +83,11 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -92,7 +97,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           awk -v v="$version" '
-            /^## /{ if (found) exit; found = ($2 == v) }
+            /^## /{ if (found) exit; found = ($2 == "[" v "]") }
             found { print }
           ' CHANGELOG.md > notes.md
           if [ ! -s notes.md ]; then echo "## $GITHUB_REF_NAME" > notes.md; fi
