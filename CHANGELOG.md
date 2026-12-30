@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-30
+
+### Added
+
+- macOS 通用安装包 `gpui-translator-macos-universal.dmg`（Apple Silicon / Intel 二合一，`packaging/macos/build-dmg.sh`）
+- Linux 安装包：`.deb`（cargo-deb，自动集成应用菜单）与 `.AppImage`（linuxdeploy，免安装）
+- Release 说明自动附各平台下载说明
+
 ## [0.1.1] - 2026-12-30
 
 ### Added
