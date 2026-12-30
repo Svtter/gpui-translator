@@ -19,7 +19,7 @@ fi
 
 WORK="$(mktemp -d)"
 "$LD" --appdir "$WORK/AppDir" --executable "$BIN" \
-  --desktop-file packaging/linux/gpui-translator.desktop --icon-file assets/icon.png \
+  --desktop-file packaging/linux/gpui-translator.desktop --icon-file assets/icon-512.png \
   --output appimage
 mv ./*.AppImage "$OUT"
 echo "[OK] $OUT"

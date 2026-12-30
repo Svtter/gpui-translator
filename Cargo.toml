@@ -27,7 +27,7 @@ section = "utils"
 priority = "optional"
 assets = [
     ["target/release/gpui-translator", "usr/bin/", "755"],
-    ["assets/icon.png", "usr/share/icons/hicolor/256x256/apps/gpui-translator.png", "644"],
+    ["assets/icon-256.png", "usr/share/icons/hicolor/256x256/apps/gpui-translator.png", "644"],
     ["packaging/linux/gpui-translator.desktop", "usr/share/applications/gpui-translator.desktop", "644"],
 ]
 
