@@ -5,3 +5,6 @@
 *.log
 *.local.json
 .env
+
+# Inno Setup 输出
+installer/Output/
