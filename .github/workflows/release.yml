@@ -77,6 +77,23 @@ jobs:
           path: dist/gpui-translator-${{ matrix.name }}.zip
           if-no-files-found: error
 
+      - name: Build installer (Windows, Inno Setup)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          New-Item -ItemType Directory -Force target/release | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/${{ matrix.bin }} target/release/
+          cmd /c installeruild-installer.cmd
+          Copy-Item installer/Output/*.exe dist/
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: gpui-translator-windows-installer
+          path: dist/gpui-translator-*-setup-x64.exe
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
     needs: build
@@ -107,4 +124,6 @@ jobs:
         with:
           name: ${{ github.ref_name }}
           body_path: notes.md
-          files: dist/*.zip
+          files: |
+            dist/*.zip
+            dist/*.exe
