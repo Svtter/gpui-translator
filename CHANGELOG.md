@@ -6,6 +6,8 @@
 
 ### Added
 
+- Windows 系统托盘：关闭窗口时缩到托盘（首次给出气泡提示），左键/双击托盘图标恢复窗口，右键菜单「显示窗口 / 退出」
+- Windows 安装包（Inno Setup，`installeruild-installer.cmd`）
 - Windows 可执行文件嵌入应用图标（`assets/icon.ico`），标题栏 / 任务栏 / 资源管理器统一显示
 - 推送 `v*` 标签时通过 GitHub Actions 自动构建 Windows / Linux / macOS 并创建 Release
 

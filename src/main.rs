@@ -3,6 +3,8 @@
 mod config;
 mod deepseek;
 mod translator;
+#[cfg(windows)]
+mod tray;
 
 use gpui::{
     Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
@@ -62,6 +64,27 @@ fn install_panic_dialog() {
 #[cfg(not(windows))]
 fn install_panic_dialog() {}
 
+/// 关闭窗口时缩到系统托盘；托盘菜单「退出」才真正退出。
+#[cfg(windows)]
+fn setup_tray(window: &mut gpui::Window, cx: &mut gpui::App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return;
+    };
+    tray::start(win32.hwnd.get());
+    window.on_window_should_close(cx, |_, _| {
+        if tray::is_quitting() {
+            return true;
+        }
+        tray::hide_to_tray();
+        false
+    });
+}
+
 fn main() {
     install_panic_dialog();
 
@@ -96,7 +119,11 @@ fn main() {
         });
         cx.spawn(async move |cx| {
             if let Ok(window) = open.await {
-                let _ = window.update(cx, |_, window, _| window.set_window_title("DeepSeek 翻译"));
+                let _ = window.update(cx, |_, window, cx| {
+                    window.set_window_title("DeepSeek 翻译");
+                    #[cfg(windows)]
+                    setup_tray(window, cx);
+                });
             }
         })
         .detach();

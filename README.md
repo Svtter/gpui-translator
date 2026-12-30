@@ -21,6 +21,7 @@
   `%APPDATA%\gpui-translator\config.json`（Linux/macOS 为 `~/.config/gpui-translator/config.json`）
 - **语言选择**：原文「自动检测」或指定语言，译文 14 种语言，一键交换原文/译文
 - **智能规则**：原文「自动检测」+ 译文「中文」时，若原文已是中文则自动改为译成英文
+- **系统托盘**（Windows）：关闭窗口时缩到托盘，左键/双击恢复，右键菜单退出
 - **快捷键**：`Ctrl+Enter`（macOS 为 `Cmd+Enter`）翻译
 - **错误提示**：HTTP 401 / 402 / 429 / 5xx 等附中文说明；Key 无效时自动展开设置面板
 
@@ -32,6 +33,10 @@
 ## 下载
 
 前往 [Releases](https://github.com/Svtter/gpui-translator/releases) 下载对应平台的压缩包（Windows x64 / Linux x64 / macOS arm64）。
+
+## Windows 安装包
+
+本机构建：`cargo build --release` 后运行 `installeruild-installer.cmd`（需安装 [Inno Setup](https://jrsoftware.org/isinfo.php)：`winget install JRSoftware.InnoSetup`），产物在 `installer\Output\`。按用户安装，无需管理员权限。
 
 ## 构建与运行
 
