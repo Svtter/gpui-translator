@@ -1,0 +1,76 @@
+# gpui-translator
+
+基于 [GPUI](https://www.gpui.rs) + Rust 的 DeepSeek 桌面翻译工具。GPU 渲染、流式输出、原生窗口，可配置 API Key / 模型 / 接口地址，支持 14 种目标语言。
+
+![截图](docs/screenshot.png)
+
+## 功能
+
+- **流式翻译**：调用 DeepSeek `chat/completions`（OpenAI 兼容接口），译文逐字显示
+- **界面配置**：API Key（密码框，可切换显示）、模型（`deepseek-chat` / `deepseek-reasoner`）、接口地址，修改即保存到
+  `%APPDATA%\gpui-translator\config.json`（Linux/macOS 为 `~/.config/gpui-translator/config.json`）
+- **语言选择**：原文「自动检测」或指定语言，译文 14 种语言，一键交换原文/译文
+- **智能规则**：原文「自动检测」+ 译文「中文」时，若原文已是中文则自动改为译成英文
+- **快捷键**：`Ctrl+Enter`（macOS 为 `Cmd+Enter`）翻译
+- **错误提示**：HTTP 401 / 402 / 429 / 5xx 等附中文说明；Key 无效时自动展开设置面板
+
+## 环境要求
+
+- Rust **stable ≥ 1.100**（gpui 0.3 依赖该版本起才稳定的标准库特性）
+- Windows 10/11、macOS 或 Linux（gpui 支持的平台）
+
+## 构建与运行
+
+```bash
+git clone https://github.com/Svtter/gpui-translator
+cd gpui-translator
+cargo run
+```
+
+首次构建需要编译 gpui 全部依赖，约 5–8 分钟；之后增量编译约 10 秒。
+
+发布版：
+
+```bash
+cargo build --release
+# 可执行文件位于 target/release/gpui-translator(.exe)
+```
+
+## 配置 API Key
+
+两种方式，二选一：
+
+1. 在程序右上角「设置」中填写（推荐，自动保存到磁盘）
+2. 设置环境变量 `DEEPSEEK_API_KEY`，首次启动会自动填入
+
+Key 在 [platform.deepseek.com](https://platform.deepseek.com) 申请。Key 只保存在本地配置文件中，不会随程序分发。
+
+## 项目结构
+
+```
+src/
+├── main.rs         窗口入口、快捷键绑定
+├── translator.rs   界面与交互（gpui-component）
+├── deepseek.rs     DeepSeek 流式请求与 SSE 解析
+└── config.rs       本地配置读写、语言表
+```
+
+## 测试
+
+翻译链路的集成测试（需要网络，默认忽略）：
+
+```bash
+cargo test -- --ignored
+```
+
+## 许可证
+
+本项目采用 **MIT 许可证并附加限制条款**，详见 [LICENSE](LICENSE)：任何人可自由使用、修改、分发，但 **Anthropic, PBC 及其关联方、以及代表 Anthropic 行事的人员、自动化代理或模型，不授予本许可证下的任何权利**。
+
+由于该附加条款，本许可证不再是 OSI 定义的标准开源许可证。
+
+## 致谢
+
+- [gpui](https://github.com/zed-industries/zed) — Zed 编辑器的 GPU 渲染 UI 框架
+- [gpui-component](https://github.com/longbridge/gpui-component) — Longbridge 的 GPUI 组件库
+- [DeepSeek](https://www.deepseek.com) — 翻译能力提供方

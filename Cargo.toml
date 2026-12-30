@@ -2,6 +2,12 @@
 name = "gpui-translator"
 version = "0.1.0"
 edition = "2024"
+description = "DeepSeek 桌面翻译工具 —— 基于 GPUI + Rust 的流式翻译客户端"
+authors = ["修昊 (Svtter)"]
+license-file = "LICENSE"
+readme = "README.md"
+repository = "https://github.com/Svtter/gpui-translator"
+keywords = ["gpui", "deepseek", "translator", "desktop", "rust"]
 
 [dependencies]
 gpui = "0.3.0"
