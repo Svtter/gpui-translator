@@ -123,6 +123,8 @@ fn main() {
                     window.set_window_title("DeepSeek 翻译");
                     #[cfg(windows)]
                     setup_tray(window, cx);
+                    #[cfg(not(windows))]
+                    let _ = cx;
                 });
             }
         })
