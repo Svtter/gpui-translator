@@ -18,8 +18,10 @@ if [ -z "$LD" ]; then
 fi
 
 WORK="$(mktemp -d)"
+# linuxdeploy 按文件名安装图标，需要与 .desktop 中 Icon= 一致
+cp assets/icon-512.png "$WORK/gpui-translator.png"
 "$LD" --appdir "$WORK/AppDir" --executable "$BIN" \
-  --desktop-file packaging/linux/gpui-translator.desktop --icon-file assets/icon-512.png \
+  --desktop-file packaging/linux/gpui-translator.desktop --icon-file "$WORK/gpui-translator.png" \
   --output appimage
 mv ./*.AppImage "$OUT"
 echo "[OK] $OUT"
