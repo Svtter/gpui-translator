@@ -27,10 +27,6 @@ jobs:
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             bin: gpui-translator
-          - name: macos-arm64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            bin: gpui-translator
     steps:
       - uses: actions/checkout@v4
 
@@ -62,20 +58,14 @@ jobs:
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "$dir/"
           cp README.md LICENSE CHANGELOG.md "$dir/"
 
-      - name: Package (Windows)
+      - name: Package zip (Windows)
         if: runner.os == 'Windows'
         run: Compress-Archive -Path "dist/gpui-translator-${{ matrix.name }}" -DestinationPath "dist/gpui-translator-${{ matrix.name }}.zip"
 
-      - name: Package (Unix)
+      - name: Package zip (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: cd dist && zip -r "gpui-translator-${{ matrix.name }}.zip" "gpui-translator-${{ matrix.name }}"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: gpui-translator-${{ matrix.name }}
-          path: dist/gpui-translator-${{ matrix.name }}.zip
-          if-no-files-found: error
 
       - name: Build installer (Windows, Inno Setup)
         if: runner.os == 'Windows'
@@ -87,16 +77,54 @@ jobs:
           cmd /c installer\build-installer.cmd
           Copy-Item installer/Output/*.exe dist/
 
+      - name: Build .deb and AppImage (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb --no-build --target ${{ matrix.target }}
+          cp target/${{ matrix.target }}/debian/*.deb dist/
+          bash packaging/linux/build-appimage.sh dist/gpui-translator-linux-x86_64.AppImage target/${{ matrix.target }}/release/${{ matrix.bin }}
+
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
         with:
-          name: gpui-translator-windows-installer
-          path: dist/gpui-translator-*-setup-x64.exe
+          name: gpui-translator-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    name: Build (macos-universal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-macos-universal
+
+      - name: Build release (arm64)
+        run: cargo build --release --target aarch64-apple-darwin
+      - name: Build release (x86_64)
+        run: cargo build --release --target x86_64-apple-darwin
+
+      - name: Package .app and .dmg
+        run: |
+          VERSION="$(cargo pkgid | cut -d'#' -f2)"
+          bash packaging/macos/build-dmg.sh "$VERSION"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpui-translator-macos-universal
+          path: dist/*
           if-no-files-found: error
 
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -118,12 +146,18 @@ jobs:
             found { print }
           ' CHANGELOG.md > notes.md
           if [ ! -s notes.md ]; then echo "## $GITHUB_REF_NAME" > notes.md; fi
+          cat >> notes.md <<'NOTES'
+
+          ### 下载说明
+
+          - **Windows**：`*-setup-x64.exe` 安装包（无需管理员），或便携 zip
+          - **macOS**：`*-macos-universal.dmg`（Apple Silicon / Intel 通用）。未签名，首次打开请右键 → 打开，或执行 `xattr -d com.apple.quarantine /Applications/gpui-translator.app`
+          - **Linux**：`*.deb`（Debian/Ubuntu/Mint，自动集成应用菜单），或 `*.AppImage`（任何发行版，免安装）
+          NOTES
           cat notes.md
 
       - uses: softprops/action-gh-release@v2
         with:
           name: ${{ github.ref_name }}
           body_path: notes.md
-          files: |
-            dist/*.zip
-            dist/*.exe
+          files: dist/*

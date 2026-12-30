@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=DeepSeek 翻译
+Comment=基于 GPUI 的 DeepSeek 桌面翻译工具
+Exec=gpui-translator
+Icon=gpui-translator
+Terminal=false
+Categories=Utility;
