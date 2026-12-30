@@ -36,7 +36,7 @@
 
 ## Windows 安装包
 
-本机构建：`cargo build --release` 后运行 `installeruild-installer.cmd`（需安装 [Inno Setup](https://jrsoftware.org/isinfo.php)：`winget install JRSoftware.InnoSetup`），产物在 `installer\Output\`。按用户安装，无需管理员权限。
+本机构建：`cargo build --release` 后运行 `installer\build-installer.cmd`（需安装 [Inno Setup](https://jrsoftware.org/isinfo.php)：`winget install JRSoftware.InnoSetup`），产物在 `installer\Output\`。按用户安装，无需管理员权限。
 
 ## 构建与运行
 
