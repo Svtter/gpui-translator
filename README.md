@@ -1,4 +1,14 @@
-# gpui-translator
+<p align="center">
+  <img src="docs/icon.png" width="112" alt="gpui-translator">
+</p>
+
+<h1 align="center">gpui-translator</h1>
+
+<p align="center">
+  <a href="https://github.com/Svtter/gpui-translator/actions/workflows/ci.yml"><img src="https://github.com/Svtter/gpui-translator/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Svtter/gpui-translator/releases"><img src="https://img.shields.io/github/v/release/Svtter/gpui-translator" alt="Release"></a>
+  <img src="https://img.shields.io/badge/Rust-stable%20%E2%89%A5%201.100-dea584" alt="Rust">
+</p>
 
 基于 [GPUI](https://www.gpui.rs) + Rust 的 DeepSeek 桌面翻译工具。GPU 渲染、流式输出、原生窗口，可配置 API Key / 模型 / 接口地址，支持 14 种目标语言。
 
@@ -18,6 +28,10 @@
 
 - Rust **stable ≥ 1.100**（gpui 0.3 依赖该版本起才稳定的标准库特性）
 - Windows 10/11、macOS 或 Linux（gpui 支持的平台）
+
+## 下载
+
+前往 [Releases](https://github.com/Svtter/gpui-translator/releases) 下载对应平台的压缩包（Windows x64 / Linux x64 / macOS arm64）。
 
 ## 构建与运行
 
@@ -57,11 +71,17 @@ src/
 
 ## 测试
 
+CI 在每次 push / PR 时运行 `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test`。
+
 翻译链路的集成测试（需要网络，默认忽略）：
 
 ```bash
 cargo test -- --ignored
 ```
+
+## 变更日志
+
+见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 许可证
 

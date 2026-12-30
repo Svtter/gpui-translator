@@ -1,23 +1,24 @@
 use std::time::Duration;
 
 use gpui::{
-    App, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight,
-    SharedString, Subscription, Task, Window, actions, div, prelude::*, px, relative,
+    App, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight, SharedString,
+    Subscription, Task, Window, actions, div, prelude::*, px, relative,
 };
-use gpui_kit_assets::IconName;
 use gpui_component::{
     ActiveTheme, Disableable, Icon, IndexPath, Selectable, Sizable, WindowExt,
     button::{Button, ButtonVariants},
-    h_flex, v_flex,
+    h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     label::Label,
     notification::{Notification, NotificationType},
     select::{Select, SelectEvent, SelectState},
     tooltip::Tooltip,
+    v_flex,
 };
+use gpui_kit_assets::IconName;
 
 use crate::{
-    config::{AUTO, LANGUAGES, Language, MODELS, AppConfig, language_by_code, language_by_name},
+    config::{AUTO, AppConfig, LANGUAGES, Language, MODELS, language_by_code, language_by_name},
     deepseek::{TranslateEvent, TranslateRequest, spawn_translate},
 };
 
@@ -76,10 +77,7 @@ impl Translator {
                 .placeholder("https://api.deepseek.com")
         });
         let model = cx.new(|cx| {
-            let index = MODELS
-                .iter()
-                .position(|m| *m == config.model)
-                .unwrap_or(0);
+            let index = MODELS.iter().position(|m| *m == config.model).unwrap_or(0);
             SelectState::new(
                 MODELS.iter().map(|m| SharedString::from(*m)).collect(),
                 Some(IndexPath::new(index)),
@@ -145,10 +143,8 @@ impl Translator {
                 &source_lang,
                 |this, _, event: &SelectEvent<Vec<SharedString>>, cx| {
                     if let SelectEvent::Confirm(Some(value)) = event {
-                        this.config.source_lang = language_by_name(value)
-                            .unwrap_or(AUTO)
-                            .code
-                            .to_string();
+                        this.config.source_lang =
+                            language_by_name(value).unwrap_or(AUTO).code.to_string();
                         this.save_config();
                         this.on_language_changed(cx);
                     }
@@ -171,7 +167,10 @@ impl Translator {
                 &source_text,
                 window,
                 |this, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { secondary: true, .. } = event {
+                    if let InputEvent::PressEnter {
+                        secondary: true, ..
+                    } = event
+                    {
                         this.translate(window, cx);
                     }
                 },
@@ -196,7 +195,8 @@ impl Translator {
             _subscriptions: subscriptions,
         };
         this.settings_open = this.config.api_key.trim().is_empty();
-        this.source_text.update(cx, |state, cx| state.focus(window, cx));
+        this.source_text
+            .update(cx, |state, cx| state.focus(window, cx));
         this
     }
 
@@ -212,11 +212,7 @@ impl Translator {
         cx.notify();
     }
 
-    fn selected_language(
-        &self,
-        select: &Entity<LanguageSelect>,
-        cx: &App,
-    ) -> Option<Language> {
+    fn selected_language(&self, select: &Entity<LanguageSelect>, cx: &App) -> Option<Language> {
         let name = select.read(cx).selected_value().cloned()?;
         language_by_name(&name)
     }
@@ -293,7 +289,11 @@ impl Translator {
                             break;
                         }
                     }
-                    TranslateEvent::Done { ok, message, elapsed } => {
+                    TranslateEvent::Done {
+                        ok,
+                        message,
+                        elapsed,
+                    } => {
                         outcome = Some((ok, message, elapsed));
                         break;
                     }
@@ -331,7 +331,11 @@ impl Translator {
                 self.set_status("模型没有返回任何内容", true, cx);
             } else {
                 self.set_status(
-                    format!("完成 · {:.1}s · {}", elapsed.as_secs_f32(), self.config.model),
+                    format!(
+                        "完成 · {:.1}s · {}",
+                        elapsed.as_secs_f32(),
+                        self.config.model
+                    ),
                     false,
                     cx,
                 );
@@ -422,7 +426,11 @@ impl Translator {
         cx.notify();
     }
 
-    fn render_header(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_header(
+        &self,
+        theme: &gpui_component::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         h_flex()
             .items_center()
             .gap_3()
@@ -473,7 +481,11 @@ impl Translator {
                     .items_center()
                     .gap_3()
                     .child(label("label-api-key", "API Key").w(px(72.)))
-                    .child(div().flex_1().child(Input::new(&self.api_key).mask_toggle())),
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(Input::new(&self.api_key).mask_toggle()),
+                    ),
             )
             .child(
                 h_flex()
@@ -486,20 +498,20 @@ impl Translator {
                     .child(div().w(px(360.)).child(Input::new(&self.base_url))),
             )
             .child(
-                Label::new(format!(
-                    "设置会自动保存到：{}",
-                    AppConfig::path().display()
-                ))
-                .text_xs()
-                .text_color(theme.muted_foreground),
+                Label::new(format!("设置会自动保存到：{}", AppConfig::path().display()))
+                    .text_xs()
+                    .text_color(theme.muted_foreground),
             )
-            .when(self.status_is_error && self.config.api_key.trim().is_empty(), |this| {
-                this.child(
-                    Label::new("尚未配置 API Key，填写后即可开始翻译。")
-                        .text_sm()
-                        .text_color(theme.danger),
-                )
-            })
+            .when(
+                self.status_is_error && self.config.api_key.trim().is_empty(),
+                |this| {
+                    this.child(
+                        Label::new("尚未配置 API Key，填写后即可开始翻译。")
+                            .text_sm()
+                            .text_color(theme.danger),
+                    )
+                },
+            )
     }
 
     fn render_language_bar(
@@ -577,11 +589,19 @@ impl Translator {
                                     .text_color(theme.muted_foreground),
                             ),
                     )
-                    .child(Textarea::new(&self.target_text).h(relative(1.)).readonly(true)),
+                    .child(
+                        Textarea::new(&self.target_text)
+                            .h(relative(1.))
+                            .readonly(true),
+                    ),
             )
     }
 
-    fn render_footer(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_footer(
+        &self,
+        theme: &gpui_component::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let status_color = if self.status_is_error {
             theme.danger
         } else if self.translating {
@@ -607,16 +627,18 @@ impl Translator {
                     .min_w_0()
                     .when(!self.status.is_empty(), |this| {
                         let status = self.status.clone();
-                        this.tooltip(move |window, cx| Tooltip::new(status.clone()).build(window, cx))
+                        this.tooltip(move |window, cx| {
+                            Tooltip::new(status.clone()).build(window, cx)
+                        })
                     })
-                .child(
-                    Label::new(self.status.clone())
-                        .id("status-label")
-                        .text_sm()
-                        .text_color(status_color)
-                        .whitespace_nowrap()
-                        .text_ellipsis(),
-                ),
+                    .child(
+                        Label::new(self.status.clone())
+                            .id("status-label")
+                            .text_sm()
+                            .text_color(status_color)
+                            .whitespace_nowrap()
+                            .text_ellipsis(),
+                    ),
             )
             .child(
                 Button::new("copy")

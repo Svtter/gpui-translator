@@ -16,7 +16,11 @@ pub struct TranslateRequest {
 
 pub enum TranslateEvent {
     Delta(String),
-    Done { ok: bool, message: String, elapsed: Duration },
+    Done {
+        ok: bool,
+        message: String,
+        elapsed: Duration,
+    },
 }
 
 fn runtime() -> &'static tokio::runtime::Runtime {
@@ -58,9 +62,7 @@ fn build_system_prompt(source: &str, target: &str) -> String {
          4. 语气和正式程度与原文一致。",
     );
     if source == "auto" {
-        prompt.push_str(&format!(
-            "\n目标语言：{target}。原文语言由你自动判断。"
-        ));
+        prompt.push_str(&format!("\n目标语言：{target}。原文语言由你自动判断。"));
         if target == "中文" {
             prompt.push_str("\n特殊规则：如果原文已经是中文，则改为翻译成英文（English）。");
         }
@@ -122,8 +124,10 @@ async fn run(request: &TranslateRequest, tx: &UnboundedSender<TranslateEvent>) -
             message.push_str(&format!("：{detail}"));
         }
         if let Some(hint) = hint {
-            message.push_str(&format!("
-提示：{hint}"));
+            message.push_str(&format!(
+                "
+提示：{hint}"
+            ));
         }
         return Err(anyhow!(message));
     }
@@ -146,10 +150,10 @@ async fn run(request: &TranslateRequest, tx: &UnboundedSender<TranslateEvent>) -
             if data == "[DONE]" {
                 return Ok(());
             }
-            if let Some(delta) = parse_delta(data) {
-                if tx.send(TranslateEvent::Delta(delta)).is_err() {
-                    return Ok(());
-                }
+            if let Some(delta) = parse_delta(data)
+                && tx.send(TranslateEvent::Delta(delta)).is_err()
+            {
+                return Ok(());
             }
         }
     }
@@ -184,7 +188,10 @@ mod tests {
         let mut got_done = None;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while got_done.is_none() {
-            assert!(deadline > std::time::Instant::now(), "timed out waiting for Done");
+            assert!(
+                deadline > std::time::Instant::now(),
+                "timed out waiting for Done"
+            );
             match rx.blocking_recv() {
                 Some(TranslateEvent::Delta(_)) => {}
                 Some(event @ TranslateEvent::Done { .. }) => got_done = Some(event),

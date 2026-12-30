@@ -1,3 +1,5 @@
+#![windows_subsystem = "windows"]
+
 mod config;
 mod deepseek;
 mod translator;
@@ -8,7 +10,61 @@ use gpui::{
 use gpui_component::Root;
 use translator::{Translate, Translator};
 
+/// 没有控制台时 panic 信息会直接丢失，改为弹窗展示，方便用户反馈。
+#[cfg(windows)]
+fn install_panic_dialog() {
+    std::panic::set_hook(Box::new(|info| {
+        let payload = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "未知错误".to_string());
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_default();
+        let message = format!(
+            "程序发生了内部错误，请把以下信息反馈到 GitHub Issues：
+
+{payload}
+
+{location}"
+        );
+
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn MessageBoxW(
+                hwnd: *mut core::ffi::c_void,
+                text: *const u16,
+                caption: *const u16,
+                utype: u32,
+            ) -> i32;
+        }
+        const MB_ICONERROR: u32 = 0x10;
+        const MB_TOPMOST: u32 = 0x40_000;
+        let text: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+        let caption: Vec<u16> = "DeepSeek 翻译"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                caption.as_ptr(),
+                MB_ICONERROR | MB_TOPMOST,
+            );
+        }
+    }));
+}
+
+#[cfg(not(windows))]
+fn install_panic_dialog() {}
+
 fn main() {
+    install_panic_dialog();
+
     let app = gpui_platform::application().with_assets(gpui_kit_assets::AllAssets);
 
     app.run(move |cx| {

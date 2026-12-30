@@ -64,20 +64,62 @@ pub const AUTO: Language = Language {
 };
 
 pub const LANGUAGES: &[Language] = &[
-    Language { code: "zh", name: "中文" },
-    Language { code: "zh-TW", name: "繁體中文" },
-    Language { code: "en", name: "English" },
-    Language { code: "ja", name: "日本語" },
-    Language { code: "ko", name: "한국어" },
-    Language { code: "fr", name: "Français" },
-    Language { code: "de", name: "Deutsch" },
-    Language { code: "es", name: "Español" },
-    Language { code: "pt", name: "Português" },
-    Language { code: "it", name: "Italiano" },
-    Language { code: "ru", name: "Русский" },
-    Language { code: "ar", name: "العربية" },
-    Language { code: "th", name: "ไทย" },
-    Language { code: "vi", name: "Tiếng Việt" },
+    Language {
+        code: "zh",
+        name: "中文",
+    },
+    Language {
+        code: "zh-TW",
+        name: "繁體中文",
+    },
+    Language {
+        code: "en",
+        name: "English",
+    },
+    Language {
+        code: "ja",
+        name: "日本語",
+    },
+    Language {
+        code: "ko",
+        name: "한국어",
+    },
+    Language {
+        code: "fr",
+        name: "Français",
+    },
+    Language {
+        code: "de",
+        name: "Deutsch",
+    },
+    Language {
+        code: "es",
+        name: "Español",
+    },
+    Language {
+        code: "pt",
+        name: "Português",
+    },
+    Language {
+        code: "it",
+        name: "Italiano",
+    },
+    Language {
+        code: "ru",
+        name: "Русский",
+    },
+    Language {
+        code: "ar",
+        name: "العربية",
+    },
+    Language {
+        code: "th",
+        name: "ไทย",
+    },
+    Language {
+        code: "vi",
+        name: "Tiếng Việt",
+    },
 ];
 
 pub const MODELS: &[&str] = &["deepseek-chat", "deepseek-reasoner"];

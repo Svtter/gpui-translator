@@ -1,0 +1,31 @@
+# Changelog
+
+本文件记录项目的所有重要变更，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [Unreleased]
+
+### Added
+
+- Windows 可执行文件嵌入应用图标（`assets/icon.ico`），标题栏 / 任务栏 / 资源管理器统一显示
+- 推送 `v*` 标签时通过 GitHub Actions 自动构建 Windows / Linux / macOS 并创建 Release
+
+### Changed
+
+- Windows 下不再显示控制台窗口；发生 panic 时改为弹出带错误信息的对话框
+
+## [0.1.0] - 2026-12-30
+
+### Added
+
+- 基于 GPUI + gpui-component 的桌面翻译界面：原文 / 译文双栏、语言下拉、一键交换
+- 调用 DeepSeek `chat/completions` 流式接口，译文逐字显示
+- 界面内配置 API Key（密码框，可切换显示）、模型、接口地址，自动保存到 `%APPDATA%\gpui-translator\config.json`；首次启动读取环境变量 `DEEPSEEK_API_KEY`
+- 14 种目标语言；「自动检测 → 中文」时若原文已是中文则自动改为译成英文
+- 快捷键 `Ctrl+Enter`（macOS `Cmd+Enter`）翻译；复制译文、清空
+- HTTP 401 / 402 / 429 / 5xx 等错误附中文说明；Key 无效时自动展开设置面板并聚焦输入框
+- 翻译链路集成测试（`cargo test -- --ignored`）
+
+### Fixed
+
+- 设置面板中同处创建的多个 Label 共享元素 ID，导致无障碍树节点重复而 panic
+- 状态栏错误信息过长时将右侧按钮挤出窗口
