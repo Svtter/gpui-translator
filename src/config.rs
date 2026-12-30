@@ -1,0 +1,97 @@
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AppConfig {
+    pub api_key: String,
+    pub base_url: String,
+    pub model: String,
+    pub source_lang: String,
+    pub target_lang: String,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            api_key: std::env::var("DEEPSEEK_API_KEY").unwrap_or_default(),
+            base_url: "https://api.deepseek.com".into(),
+            model: "deepseek-chat".into(),
+            source_lang: "auto".into(),
+            target_lang: "zh".into(),
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn path() -> PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("gpui-translator")
+            .join("config.json")
+    }
+
+    pub fn load() -> Self {
+        let path = Self::path();
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Self::default();
+        };
+        serde_json::from_str(&text).unwrap_or_else(|e| {
+            eprintln!("忽略无效配置 {}：{e}", path.display());
+            Self::default()
+        })
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let path = Self::path();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&path, serde_json::to_string_pretty(self)?)?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Language {
+    pub code: &'static str,
+    pub name: &'static str,
+}
+
+pub const AUTO: Language = Language {
+    code: "auto",
+    name: "自动检测",
+};
+
+pub const LANGUAGES: &[Language] = &[
+    Language { code: "zh", name: "中文" },
+    Language { code: "zh-TW", name: "繁體中文" },
+    Language { code: "en", name: "English" },
+    Language { code: "ja", name: "日本語" },
+    Language { code: "ko", name: "한국어" },
+    Language { code: "fr", name: "Français" },
+    Language { code: "de", name: "Deutsch" },
+    Language { code: "es", name: "Español" },
+    Language { code: "pt", name: "Português" },
+    Language { code: "it", name: "Italiano" },
+    Language { code: "ru", name: "Русский" },
+    Language { code: "ar", name: "العربية" },
+    Language { code: "th", name: "ไทย" },
+    Language { code: "vi", name: "Tiếng Việt" },
+];
+
+pub const MODELS: &[&str] = &["deepseek-chat", "deepseek-reasoner"];
+
+pub fn language_by_code(code: &str) -> Option<Language> {
+    if code == AUTO.code {
+        return Some(AUTO);
+    }
+    LANGUAGES.iter().copied().find(|l| l.code == code)
+}
+
+pub fn language_by_name(name: &str) -> Option<Language> {
+    if name == AUTO.name {
+        return Some(AUTO);
+    }
+    LANGUAGES.iter().copied().find(|l| l.name == name)
+}
