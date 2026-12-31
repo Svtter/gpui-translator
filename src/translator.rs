@@ -438,6 +438,12 @@ impl Translator {
         self.history_open = !self.history_open;
         self.config.history_open = self.history_open;
         self.save_config();
+        // 展开时刷新一次，能看见其他实例在此期间写入的记录
+        if self.history_open
+            && let Err(err) = self.history.reload()
+        {
+            self.set_status(format!("读取历史失败：{err:#}"), true, cx);
+        }
         cx.notify();
     }
 

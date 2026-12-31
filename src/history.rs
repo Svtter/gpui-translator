@@ -117,9 +117,14 @@ impl History {
 
     /// 插入一条新记录。若已有原文、译文、语言都相同的记录，则移除旧记录，
     /// 相当于刷新为最新（模型字段以本次为准）；超出上限的旧记录一并清理。
-    ///
+    pub fn push(&mut self, entry: HistoryEntry) -> Result<()> {
+        self.insert(entry, false)?;
+        self.reload()
+    }
+
+    /// `keep_id` 为 true 时保留传入的 id（用于迁移旧记录，保住原始时间）；为 0 时仍重新分配。
     /// id 在写事务内分配，多个进程同时写入时由数据库串行化，不会撞主键。
-    pub fn push(&mut self, mut entry: HistoryEntry) -> Result<()> {
+    fn insert(&mut self, mut entry: HistoryEntry, keep_id: bool) -> Result<()> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -133,10 +138,13 @@ impl History {
                 entry.target_lang
             ],
         )?;
-        let max_id: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) FROM history", [], |row| {
-            row.get(0)
-        })?;
-        entry.id = now_millis().max(max_id.max(0) as u64 + 1);
+        if !keep_id || entry.id == 0 {
+            let max_id: i64 =
+                tx.query_row("SELECT COALESCE(MAX(id), 0) FROM history", [], |row| {
+                    row.get(0)
+                })?;
+            entry.id = now_millis().max(max_id.max(0) as u64 + 1);
+        }
         tx.execute(
             "INSERT INTO history (id, source_lang, target_lang, model, source_text, target_text) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -155,7 +163,7 @@ impl History {
             [MAX_ENTRIES as i64],
         )?;
         tx.commit()?;
-        self.reload()
+        Ok(())
     }
 
     /// 删除一条记录，返回是否存在。
@@ -173,8 +181,8 @@ impl History {
         self.reload()
     }
 
-    /// 导入 0.2.0 的 `history.json`。全部写入成功才改名留存；有任何失败则保留原文件，
-    /// 下次启动重试（`push` 自带去重，重试幂等）。
+    /// 导入 0.2.0 的 `history.json`，保留原始时间戳。全部写入成功才改名留存；有任何失败则
+    /// 保留原文件，下次启动重试（内容相同的记录会先被删掉再插入，重试幂等）。
     fn import_legacy_json_from(&mut self, path: &Path) {
         let Ok(text) = std::fs::read_to_string(path) else {
             return;
@@ -185,7 +193,7 @@ impl History {
                 entries.sort_by_key(|entry| entry.id);
                 let mut failed = false;
                 for entry in &entries {
-                    if let Err(err) = self.push(entry.clone()) {
+                    if let Err(err) = self.insert(entry.clone(), true) {
                         failed = true;
                         eprintln!("导入历史记录失败：{err:#}");
                     }
@@ -193,6 +201,9 @@ impl History {
                 if failed {
                     eprintln!("部分记录导入失败，保留 {} 以便下次重试", path.display());
                     return;
+                }
+                if let Err(err) = self.reload() {
+                    eprintln!("读取导入后的历史失败：{err:#}");
                 }
             }
             Err(err) => eprintln!("忽略无效的旧版历史 {}：{err}", path.display()),
@@ -286,6 +297,13 @@ mod tests {
         std::env::temp_dir().join(format!("gpui-translator-{name}-{}.db", std::process::id()))
     }
 
+    /// 一并清理 WAL 模式留下的 -wal / -shm 文件。
+    fn remove_db(path: &Path) {
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+
     #[test]
     fn push_puts_newest_first_with_unique_ids() {
         let mut history = History::open_in_memory();
@@ -335,25 +353,46 @@ mod tests {
     #[test]
     fn persists_across_reopen() {
         let path = temp_path("persist");
-        let _ = std::fs::remove_file(&path);
+        remove_db(&path);
         let mut history = History::open(&path).unwrap();
         history.push(entry("a", "甲")).unwrap();
         let reopened = History::open(&path).unwrap();
         assert_eq!(reopened.entries.len(), 1);
         assert_eq!(reopened.entries[0].source_text, "a");
-        let _ = std::fs::remove_file(&path);
+        remove_db(&path);
+    }
+
+    /// 两个实例各开一个连接写同一个文件：互相 reload 都能看到对方的记录，id 不冲突。
+    #[test]
+    fn two_connections_on_the_same_file_share_entries() {
+        let path = temp_path("concurrent");
+        remove_db(&path);
+        let mut a = History::open(&path).unwrap();
+        let mut b = History::open(&path).unwrap();
+
+        a.push(entry("a", "甲")).unwrap();
+        assert!(b.entries.is_empty(), "B 未重新读取前不应看到 A 的记录");
+        b.reload().unwrap();
+        assert_eq!(b.entries.len(), 1);
+
+        b.push(entry("b", "乙")).unwrap();
+        a.reload().unwrap();
+        assert_eq!(a.entries.len(), 2);
+        let ids: Vec<u64> = a.entries.iter().map(|e| e.id).collect();
+        assert_ne!(ids[0], ids[1]);
+        remove_db(&path);
     }
 
     #[test]
     fn imports_legacy_json_once_and_renames_it() {
         let dir = temp_path("legacy");
-        let _ = std::fs::remove_file(&dir);
+        remove_db(&dir);
         let db = dir.with_extension("db");
         let legacy = dir.with_extension("json");
         let migrated = dir.with_extension("json.migrated");
         std::fs::write(
             &legacy,
-            r#"{"entries":[{"id":1,"source_lang":"auto","target_lang":"zh","model":"deepseek-chat","source_text":"hello","target_text":"你好"}]}"#,
+            r#"{"entries":[{"id":1700000000000,"source_lang":"auto","target_lang":"zh","model":"deepseek-chat","source_text":"hello","target_text":"你好"}]}"#,
         )
         .unwrap();
 
@@ -361,16 +400,21 @@ mod tests {
         history.import_legacy_json_from(&legacy);
         assert_eq!(history.entries.len(), 1);
         assert_eq!(history.entries[0].source_text, "hello");
+        assert_eq!(
+            history.entries[0].id, 1_700_000_000_000,
+            "迁移应保留原始时间戳"
+        );
         assert!(!legacy.exists());
         assert!(migrated.exists());
 
-        let _ = std::fs::remove_file(&db);
+        remove_db(&db);
         let _ = std::fs::remove_file(migrated);
     }
 
     #[test]
     fn import_keeps_legacy_file_when_writes_fail() {
         let dir = temp_path("legacy-retry");
+        remove_db(&dir);
         let db = dir.with_extension("db");
         let legacy = dir.with_extension("json");
         let migrated = dir.with_extension("json.migrated");
@@ -387,7 +431,7 @@ mod tests {
         assert!(legacy.exists(), "写入失败时必须保留旧文件以便重试");
         assert!(!migrated.exists());
 
-        let _ = std::fs::remove_file(&db);
+        remove_db(&db);
         let _ = std::fs::remove_file(legacy);
     }
 
