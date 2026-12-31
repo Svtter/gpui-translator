@@ -81,7 +81,7 @@ fn language_index(code: &str, include_auto: bool) -> usize {
 
 impl Translator {
     pub fn new(config: AppConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let history = History::load();
+        let history = History::open_default();
         let history_open = config.history_open;
         let compact = config.compact;
 
@@ -228,12 +228,6 @@ impl Translator {
     fn save_config(&self) {
         if let Err(err) = self.config.save() {
             eprintln!("保存配置失败：{err:#}");
-        }
-    }
-
-    fn save_history(&self) {
-        if let Err(err) = self.history.save() {
-            eprintln!("保存历史失败：{err:#}");
         }
     }
 
@@ -423,9 +417,9 @@ impl Translator {
             return;
         };
         entry.target_text = target;
-        self.history.reload();
-        self.history.push(entry);
-        self.save_history();
+        if let Err(err) = self.history.push(entry) {
+            eprintln!("保存历史失败：{err:#}");
+        }
     }
 
     fn toggle_history(&mut self, cx: &mut Context<Self>) {
@@ -457,19 +451,19 @@ impl Translator {
     }
 
     fn remove_history(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.history.reload();
-        if self.history.remove(id) {
-            self.save_history();
-            self.set_status("已删除该条历史记录", false, cx);
+        match self.history.remove(id) {
+            Ok(true) => self.set_status("已删除该条历史记录", false, cx),
+            Ok(false) => {}
+            Err(err) => self.set_status(format!("删除历史失败：{err:#}"), true, cx),
         }
         cx.notify();
     }
 
     fn clear_history(&mut self, cx: &mut Context<Self>) {
-        self.history.reload();
-        self.history.clear();
-        self.save_history();
-        self.set_status("已清空历史记录", false, cx);
+        match self.history.clear() {
+            Ok(()) => self.set_status("已清空历史记录", false, cx),
+            Err(err) => self.set_status(format!("清空历史失败：{err:#}"), true, cx),
+        }
         cx.notify();
     }
 
@@ -822,10 +816,11 @@ impl Translator {
             .size_full()
             .min_w_0()
             .gap_3()
-            .p_3()
-            .pr_4()
-            .rounded_xl()
-            .border_1()
+            .pt_6()
+            .pb_6()
+            .pl_6()
+            .pr_3()
+            .border_r_1()
             .border_color(theme.sidebar_border)
             .bg(theme.sidebar)
             .text_color(theme.sidebar_foreground)
@@ -833,7 +828,6 @@ impl Translator {
                 h_flex()
                     .items_center()
                     .justify_between()
-                    .px_1()
                     .child(
                         h_flex()
                             .items_baseline()
@@ -1088,38 +1082,6 @@ impl Translator {
                     .on_click(cx.listener(|this, _, window, cx| this.translate(window, cx))),
             )
     }
-
-    fn render_body(
-        &self,
-        theme: &gpui_component::Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let content = v_flex()
-            .size_full()
-            .min_w_0()
-            .gap_4()
-            .child(self.render_language_bar(theme, cx))
-            .child(self.render_panes(theme, false))
-            .child(self.render_footer(theme, cx, false));
-        if !self.history_open {
-            return content.into_any_element();
-        }
-        div()
-            .flex_1()
-            .min_h_0()
-            .child(
-                h_resizable("main")
-                    .child(
-                        resizable_panel()
-                            .size(px(300.))
-                            .size_range(px(240.)..px(520.))
-                            .child(self.render_history(theme, cx)),
-                    )
-                    // 与左侧分割线之间留出间距
-                    .child(resizable_panel().pl_4().child(content)),
-            )
-            .into_any_element()
-    }
 }
 
 impl Focusable for Translator {
@@ -1136,15 +1098,11 @@ impl Render for Translator {
         } else {
             (px(24.), px(16.))
         };
-        v_flex()
-            .key_context("Translator")
-            .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|this, _: &Translate, window, cx| this.translate(window, cx)))
+        let main = v_flex()
             .size_full()
+            .min_w_0()
             .gap(gap)
             .p(padding)
-            .bg(theme.background)
-            .text_color(theme.foreground)
             .when(self.compact, |this| this.child(self.render_compact_bar(cx)))
             .when(!self.compact, |this| {
                 this.child(self.render_header(&theme, cx))
@@ -1157,7 +1115,30 @@ impl Render for Translator {
                     .child(self.render_footer(&theme, cx, true))
             })
             .when(!self.compact, |this| {
-                this.child(self.render_body(&theme, cx))
-            })
+                this.child(self.render_language_bar(&theme, cx))
+                    .child(self.render_panes(&theme, false))
+                    .child(self.render_footer(&theme, cx, false))
+            });
+        let root = h_flex()
+            .key_context("Translator")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &Translate, window, cx| this.translate(window, cx)))
+            .size_full()
+            .bg(theme.background)
+            .text_color(theme.foreground);
+        if self.compact || !self.history_open {
+            return root.child(main).into_any_element();
+        }
+        root.child(
+            h_resizable("main")
+                .child(
+                    resizable_panel()
+                        .size(px(300.))
+                        .size_range(px(240.)..px(520.))
+                        .child(self.render_history(&theme, cx)),
+                )
+                .child(resizable_panel().child(main)),
+        )
+        .into_any_element()
     }
 }

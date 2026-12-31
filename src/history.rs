@@ -1,15 +1,19 @@
-//! 翻译历史：保存在配置同目录的 `history.json`，最新在前，最多 [`MAX_ENTRIES`] 条。
+//! 翻译历史：保存在配置同目录的 `history.db`（SQLite），最新在前，最多 [`MAX_ENTRIES`] 条。
+//! 0.2.0 使用 `history.json`，首次启动时自动导入并改名留存。
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::config::{AppConfig, write_atomic};
+use crate::config::AppConfig;
 
 pub const MAX_ENTRIES: usize = 200;
 
-/// 旧版本缺少的字段按类型默认值补齐，避免将来加字段导致整份历史无法反序列化。
+const SELECT_ENTRIES: &str = "SELECT id, source_lang, target_lang, model, source_text, target_text \
+     FROM history ORDER BY id DESC LIMIT ?";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HistoryEntry {
@@ -22,98 +26,185 @@ pub struct HistoryEntry {
     pub target_text: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct History {
+/// 0.2.0 的 JSON 存储格式，仅用于一次性迁移。
+#[derive(Debug, Default, Deserialize)]
+struct LegacyHistory {
     #[serde(default)]
+    entries: Vec<HistoryEntry>,
+}
+
+pub struct History {
+    conn: Connection,
+    /// 内存中用于渲染的列表，每次改动后从数据库重新读取。
     pub entries: Vec<HistoryEntry>,
+}
+
+impl std::fmt::Debug for History {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("History")
+            .field("entries", &self.entries)
+            .finish()
+    }
 }
 
 impl History {
     pub fn path() -> PathBuf {
+        AppConfig::path().with_file_name("history.db")
+    }
+
+    fn legacy_path() -> PathBuf {
         AppConfig::path().with_file_name("history.json")
     }
 
-    pub fn load() -> Self {
-        let path = Self::path();
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return Self::default();
-        };
-        match serde_json::from_str(&text) {
-            Ok(history) => history,
-            Err(e) => {
-                // 把坏文件改名留存，否则之后任何一次保存都会把它覆盖掉
-                let backup = path.with_extension("json.bak");
-                let _ = std::fs::rename(&path, &backup);
-                eprintln!(
-                    "忽略无效历史 {}（已备份到 {}）：{e}",
-                    path.display(),
-                    backup.display()
-                );
-                Self::default()
-            }
-        }
+    /// 打开默认位置的数据库并导入旧版 JSON。打不开时退回内存库，历史仅在本次运行内有效。
+    pub fn open_default() -> Self {
+        let mut history = Self::open(&Self::path()).unwrap_or_else(|err| {
+            eprintln!("打开历史数据库失败，本次运行的历史不会保存：{err:#}");
+            Self::open_in_memory()
+        });
+        history.import_legacy_json_from(&Self::legacy_path());
+        history
     }
 
-    /// 改动历史前调用：重新读取磁盘上的内容，避免用过期的内存覆盖别处写入的记录。
-    pub fn reload(&mut self) {
-        self.reload_from(&Self::path());
+    pub fn open(path: &Path) -> Result<Self> {
+        let conn = Connection::open(path).with_context(|| format!("打开 {}", path.display()))?;
+        Self::init(conn).with_context(|| format!("初始化 {}", path.display()))
     }
 
-    fn reload_from(&mut self, path: &std::path::Path) {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return;
-        };
-        if let Ok(loaded) = serde_json::from_str::<History>(&text) {
-            self.entries = loaded.entries;
-        }
+    pub fn open_in_memory() -> Self {
+        Self::init(Connection::open_in_memory().expect("open in-memory sqlite"))
+            .expect("init in-memory sqlite")
     }
 
-    pub fn save(&self) -> Result<()> {
-        write_atomic(
-            &Self::path(),
-            serde_json::to_string_pretty(self)?.as_bytes(),
+    fn init(conn: Connection) -> Result<Self> {
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS history (
+                id INTEGER PRIMARY KEY,
+                source_lang TEXT NOT NULL,
+                target_lang TEXT NOT NULL,
+                model TEXT NOT NULL,
+                source_text TEXT NOT NULL,
+                target_text TEXT NOT NULL
+            )",
         )?;
-        Ok(())
+        let mut history = Self {
+            conn,
+            entries: Vec::new(),
+        };
+        history.reload()?;
+        Ok(history)
     }
 
     pub fn get(&self, id: u64) -> Option<&HistoryEntry> {
         self.entries.iter().find(|entry| entry.id == id)
     }
 
-    /// 插入一条新记录到最前面。若任意位置已有原文、译文、语言都相同的记录，则移除旧记录，
-    /// 相当于刷新为最新（模型字段以本次为准）。
-    pub fn push(&mut self, mut entry: HistoryEntry) {
-        entry.id = self.next_id();
-        let same = |first: &HistoryEntry| {
-            first.source_text == entry.source_text
-                && first.target_text == entry.target_text
-                && first.source_lang == entry.source_lang
-                && first.target_lang == entry.target_lang
+    /// 从数据库重新读取列表。
+    pub fn reload(&mut self) -> Result<()> {
+        let mut stmt = self.conn.prepare(SELECT_ENTRIES)?;
+        let rows = stmt.query_map([MAX_ENTRIES as i64], row_to_entry)?;
+        self.entries = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(())
+    }
+
+    /// 插入一条新记录。若已有原文、译文、语言都相同的记录，则移除旧记录，
+    /// 相当于刷新为最新（模型字段以本次为准）；超出上限的旧记录一并清理。
+    pub fn push(&mut self, mut entry: HistoryEntry) -> Result<()> {
+        entry.id = self.next_id()?;
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM history WHERE source_text = ?1 AND target_text = ?2 \
+             AND source_lang = ?3 AND target_lang = ?4",
+            params![
+                entry.source_text,
+                entry.target_text,
+                entry.source_lang,
+                entry.target_lang
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO history (id, source_lang, target_lang, model, source_text, target_text) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                entry.id as i64,
+                entry.source_lang,
+                entry.target_lang,
+                entry.model,
+                entry.source_text,
+                entry.target_text
+            ],
+        )?;
+        tx.execute(
+            "DELETE FROM history WHERE id NOT IN \
+             (SELECT id FROM history ORDER BY id DESC LIMIT ?1)",
+            [MAX_ENTRIES as i64],
+        )?;
+        tx.commit()?;
+        self.reload()
+    }
+
+    /// 删除一条记录，返回是否存在。
+    pub fn remove(&mut self, id: u64) -> Result<bool> {
+        let removed = self
+            .conn
+            .execute("DELETE FROM history WHERE id = ?1", [id as i64])?
+            > 0;
+        self.reload()?;
+        Ok(removed)
+    }
+
+    pub fn clear(&mut self) -> Result<()> {
+        self.conn.execute("DELETE FROM history", [])?;
+        self.reload()
+    }
+
+    fn next_id(&self) -> Result<u64> {
+        let max_id: i64 = self
+            .conn
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM history", [], |row| {
+                row.get(0)
+            })
+            .context("读取历史最大 id")?;
+        let max_id = max_id.max(0) as u64;
+        Ok(now_millis().max(max_id + 1))
+    }
+
+    /// 导入 0.2.0 的 `history.json`，完成后改名留存，避免重复导入。
+    fn import_legacy_json_from(&mut self, path: &Path) {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
         };
-        if let Some(index) = self.entries.iter().position(same) {
-            self.entries.remove(index);
+        match serde_json::from_str::<LegacyHistory>(&text) {
+            Ok(legacy) => {
+                let mut entries = legacy.entries;
+                entries.sort_by_key(|entry| entry.id);
+                for entry in &entries {
+                    if let Err(err) = self.push(entry.clone()) {
+                        eprintln!("导入历史记录失败：{err:#}");
+                    }
+                }
+            }
+            Err(err) => eprintln!("忽略无效的旧版历史 {}：{err}", path.display()),
         }
-        self.entries.insert(0, entry);
-        self.entries.truncate(MAX_ENTRIES);
-    }
-
-    pub fn remove(&mut self, id: u64) -> bool {
-        let before = self.entries.len();
-        self.entries.retain(|entry| entry.id != id);
-        before != self.entries.len()
-    }
-
-    pub fn clear(&mut self) {
-        self.entries.clear();
-    }
-
-    fn next_id(&self) -> u64 {
-        let mut id = now_millis();
-        if let Some(first) = self.entries.first() {
-            id = id.max(first.id + 1);
+        let backup = path.with_extension("json.migrated");
+        if let Err(err) = std::fs::rename(path, &backup) {
+            eprintln!("旧版历史改名失败 {}：{err}", backup.display());
         }
-        id
     }
+}
+
+fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
+    Ok(HistoryEntry {
+        id: row.get::<_, i64>(0)? as u64,
+        source_lang: row.get(1)?,
+        target_lang: row.get(2)?,
+        model: row.get(3)?,
+        source_text: row.get(4)?,
+        target_text: row.get(5)?,
+    })
 }
 
 pub fn now_millis() -> u64 {
@@ -174,20 +265,24 @@ mod tests {
 
     fn entry(source: &str, target: &str) -> HistoryEntry {
         HistoryEntry {
-            id: 0,
             source_lang: "auto".into(),
             target_lang: "zh".into(),
             model: "deepseek-chat".into(),
             source_text: source.into(),
             target_text: target.into(),
+            ..Default::default()
         }
+    }
+
+    fn temp_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("gpui-translator-{name}-{}.db", std::process::id()))
     }
 
     #[test]
     fn push_puts_newest_first_with_unique_ids() {
-        let mut history = History::default();
-        history.push(entry("a", "甲"));
-        history.push(entry("b", "乙"));
+        let mut history = History::open_in_memory();
+        history.push(entry("a", "甲")).unwrap();
+        history.push(entry("b", "乙")).unwrap();
         let ids: Vec<u64> = history.entries.iter().map(|e| e.id).collect();
         assert_eq!(history.entries.len(), 2);
         assert_eq!(history.entries[0].source_text, "b");
@@ -196,19 +291,19 @@ mod tests {
 
     #[test]
     fn push_dedupes_identical_entry() {
-        let mut history = History::default();
-        history.push(entry("a", "甲"));
-        history.push(entry("b", "乙"));
-        history.push(entry("a", "甲"));
+        let mut history = History::open_in_memory();
+        history.push(entry("a", "甲")).unwrap();
+        history.push(entry("b", "乙")).unwrap();
+        history.push(entry("a", "甲")).unwrap();
         assert_eq!(history.entries.len(), 2);
         assert_eq!(history.entries[0].source_text, "a");
     }
 
     #[test]
     fn push_truncates_to_max_entries() {
-        let mut history = History::default();
+        let mut history = History::open_in_memory();
         for i in 0..MAX_ENTRIES + 10 {
-            history.push(entry(&format!("text {i}"), "译文"));
+            history.push(entry(&format!("text {i}"), "译文")).unwrap();
         }
         assert_eq!(history.entries.len(), MAX_ENTRIES);
         assert_eq!(
@@ -219,14 +314,50 @@ mod tests {
 
     #[test]
     fn remove_and_clear() {
-        let mut history = History::default();
-        history.push(entry("a", "甲"));
+        let mut history = History::open_in_memory();
+        history.push(entry("a", "甲")).unwrap();
         let id = history.entries[0].id;
-        assert!(history.remove(id));
-        assert!(!history.remove(id));
-        history.push(entry("b", "乙"));
-        history.clear();
+        assert!(history.remove(id).unwrap());
+        assert!(!history.remove(id).unwrap());
+        history.push(entry("b", "乙")).unwrap();
+        history.clear().unwrap();
         assert!(history.entries.is_empty());
+    }
+
+    #[test]
+    fn persists_across_reopen() {
+        let path = temp_path("persist");
+        let _ = std::fs::remove_file(&path);
+        let mut history = History::open(&path).unwrap();
+        history.push(entry("a", "甲")).unwrap();
+        let reopened = History::open(&path).unwrap();
+        assert_eq!(reopened.entries.len(), 1);
+        assert_eq!(reopened.entries[0].source_text, "a");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn imports_legacy_json_once_and_renames_it() {
+        let dir = temp_path("legacy");
+        let _ = std::fs::remove_file(&dir);
+        let db = dir.with_extension("db");
+        let legacy = dir.with_extension("json");
+        let migrated = dir.with_extension("json.migrated");
+        std::fs::write(
+            &legacy,
+            r#"{"entries":[{"id":1,"source_lang":"auto","target_lang":"zh","model":"deepseek-chat","source_text":"hello","target_text":"你好"}]}"#,
+        )
+        .unwrap();
+
+        let mut history = History::open(&db).unwrap();
+        history.import_legacy_json_from(&legacy);
+        assert_eq!(history.entries.len(), 1);
+        assert_eq!(history.entries[0].source_text, "hello");
+        assert!(!legacy.exists());
+        assert!(migrated.exists());
+
+        let _ = std::fs::remove_file(&db);
+        let _ = std::fs::remove_file(migrated);
     }
 
     #[test]
@@ -245,23 +376,5 @@ mod tests {
         assert_eq!(preview("hello world", 5), "hell…");
         assert_eq!(preview("中文翻译测试文本", 4), "中文翻…");
         assert_eq!(preview("", 10), "");
-    }
-
-    #[test]
-    fn reload_picks_up_entries_written_by_another_instance() {
-        let path = std::env::temp_dir().join(format!(
-            "gpui-translator-history-{}.json",
-            std::process::id()
-        ));
-        let mut on_disk = History::default();
-        on_disk.push(entry("a", "甲"));
-        std::fs::write(&path, serde_json::to_string(&on_disk).unwrap()).unwrap();
-
-        let mut stale = History::default();
-        stale.reload_from(&path);
-        assert_eq!(stale.entries.len(), 1);
-        assert_eq!(stale.entries[0].source_text, "a");
-
-        let _ = std::fs::remove_file(&path);
     }
 }
