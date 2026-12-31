@@ -2,8 +2,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight, Pixels, SharedString,
-    Size, Subscription, Task, Window, actions, div, prelude::*, px, relative, size,
+    App, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight, MouseButton, Pixels,
+    SharedString, Size, Subscription, Task, Window, actions, div, prelude::*, px, relative, size,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, IndexPath, Selectable, Sizable, WindowExt,
@@ -59,7 +59,6 @@ pub struct Translator {
     status: String,
     status_is_error: bool,
     task: Option<Task<()>>,
-    window_flags_applied: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -204,7 +203,6 @@ impl Translator {
             compact,
             expanded_window_size: None,
             pending_entry: None,
-            window_flags_applied: false,
             config,
             focus_handle: cx.focus_handle(),
             api_key,
@@ -878,6 +876,11 @@ impl Translator {
         let remove = Rc::new(cx.listener(move |this, _, _, cx| this.remove_history(id, cx)));
         ListItem::new(("history-entry", id))
             .on_click(cx.listener(move |this, _, window, cx| this.restore_history(id, window, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, _, cx| this.remove_history(id, cx)),
+            )
+            .tooltip(|window, cx| Tooltip::new("点击回填 · 右键删除").build(window, cx))
             .child(
                 v_flex()
                     .flex_1()
@@ -1091,7 +1094,6 @@ impl Translator {
             .size_full()
             .min_w_0()
             .gap_4()
-            .when(self.history_open, |this| this.pl_4())
             .child(self.render_language_bar(theme, cx))
             .child(self.render_panes(theme, false))
             .child(self.render_footer(theme, cx, false));
@@ -1109,7 +1111,8 @@ impl Translator {
                             .size_range(px(240.)..px(520.))
                             .child(self.render_history(theme, cx)),
                     )
-                    .child(resizable_panel().child(content)),
+                    // 与左侧分割线之间留出间距
+                    .child(resizable_panel().pl_4().child(content)),
             )
             .into_any_element()
     }
@@ -1122,14 +1125,8 @@ impl Focusable for Translator {
 }
 
 impl Render for Translator {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        if !self.window_flags_applied {
-            self.window_flags_applied = true;
-            if self.config.always_on_top {
-                window_pin::set_always_on_top(window, true);
-            }
-        }
         let (padding, gap) = if self.compact {
             (px(8.), px(8.))
         } else {

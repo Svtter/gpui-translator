@@ -5,11 +5,13 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, write_atomic};
 
 pub const MAX_ENTRIES: usize = 200;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// 旧版本缺少的字段按类型默认值补齐，避免将来加字段导致整份历史无法反序列化。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct HistoryEntry {
     /// 创建时间（Unix 毫秒），同时作为唯一标识。
     pub id: u64,
@@ -43,11 +45,10 @@ impl History {
     }
 
     pub fn save(&self) -> Result<()> {
-        let path = Self::path();
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(&path, serde_json::to_string_pretty(self)?)?;
+        write_atomic(
+            &Self::path(),
+            serde_json::to_string_pretty(self)?.as_bytes(),
+        )?;
         Ok(())
     }
 
@@ -55,7 +56,8 @@ impl History {
         self.entries.iter().find(|entry| entry.id == id)
     }
 
-    /// 插入一条新记录。与最新一条内容相同时只刷新为最新，不重复保存。
+    /// 插入一条新记录到最前面。若任意位置已有原文、译文、语言都相同的记录，则移除旧记录，
+    /// 相当于刷新为最新（模型字段以本次为准）。
     pub fn push(&mut self, mut entry: HistoryEntry) {
         entry.id = self.next_id();
         let same = |first: &HistoryEntry| {
@@ -114,22 +116,25 @@ pub fn preview(text: &str, max_chars: usize) -> String {
         return String::new();
     }
     let mut out = String::new();
+    let mut len = 0;
     let mut pending_space = false;
     for ch in text.chars() {
         if ch.is_whitespace() {
-            pending_space |= !out.is_empty();
+            pending_space |= len > 0;
             continue;
         }
         if pending_space {
             out.push(' ');
+            len += 1;
             pending_space = false;
         }
         out.push(ch);
-        if out.chars().count() > max_chars {
+        len += 1;
+        if len > max_chars {
             break;
         }
     }
-    if out.chars().count() > max_chars {
+    if len > max_chars {
         out = out.chars().take(max_chars - 1).collect();
         while out.ends_with(' ') {
             out.pop();

@@ -105,6 +105,7 @@ fn main() {
         .detach();
 
         let config = AppConfig::load();
+        let always_on_top = config.always_on_top;
         let window_size = if config.compact {
             COMPACT_WINDOW_SIZE
         } else {
@@ -132,6 +133,9 @@ fn main() {
                     setup_tray(window, cx);
                     #[cfg(not(windows))]
                     let _ = cx;
+                    if always_on_top && !window_pin::set_always_on_top(window, true) {
+                        eprintln!("恢复窗口置顶失败");
+                    }
                 });
             }
         })
