@@ -35,9 +35,14 @@ fn bring_existing_to_front() {
     use windows::core::w;
 
     unsafe {
-        if let Ok(hwnd) = FindWindowW(None, w!("DeepSeek 翻译")) {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-            let _ = SetForegroundWindow(hwnd);
+        // 主实例可能还在初始化窗口，短暂重试；始终找不到也只能退出，互斥量已表明它在运行
+        for _ in 0..10 {
+            if let Ok(hwnd) = FindWindowW(None, w!("DeepSeek 翻译")) {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = SetForegroundWindow(hwnd);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
         }
     }
 }

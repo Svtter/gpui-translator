@@ -383,16 +383,17 @@ impl Translator {
             if text.is_empty() {
                 self.set_status("模型没有返回任何内容", true, cx);
             } else {
-                self.record_history(pending, text);
-                self.set_status(
-                    format!(
-                        "完成 · {:.1}s · {}",
-                        elapsed.as_secs_f32(),
-                        self.config.model
-                    ),
-                    false,
-                    cx,
-                );
+                if self.record_history(pending, text, cx) {
+                    self.set_status(
+                        format!(
+                            "完成 · {:.1}s · {}",
+                            elapsed.as_secs_f32(),
+                            self.config.model
+                        ),
+                        false,
+                        cx,
+                    );
+                }
             }
         } else {
             self.set_status(message.clone(), true, cx);
@@ -412,13 +413,24 @@ impl Translator {
         cx.notify();
     }
 
-    fn record_history(&mut self, pending: Option<HistoryEntry>, target: String) {
+    /// 返回是否保存成功；失败时在状态栏提示，译文本身不受影响。
+    fn record_history(
+        &mut self,
+        pending: Option<HistoryEntry>,
+        target: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(mut entry) = pending else {
-            return;
+            return true;
         };
         entry.target_text = target;
-        if let Err(err) = self.history.push(entry) {
-            eprintln!("保存历史失败：{err:#}");
+        match self.history.push(entry) {
+            Ok(()) => true,
+            Err(err) => {
+                eprintln!("保存历史失败：{err:#}");
+                self.set_status(format!("完成，但保存历史失败：{err:#}"), true, cx);
+                false
+            }
         }
     }
 

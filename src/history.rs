@@ -2,7 +2,7 @@
 //! 0.2.0 使用 `history.json`，首次启动时自动导入并改名留存。
 
 use anyhow::{Context as _, Result};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -56,14 +56,19 @@ impl History {
         AppConfig::path().with_file_name("history.json")
     }
 
-    /// 打开默认位置的数据库并导入旧版 JSON。打不开时退回内存库，历史仅在本次运行内有效。
+    /// 打开默认位置的数据库。只有持久化库打开成功才导入旧版 JSON：退回内存库时导入的话，
+    /// 数据只在本次运行的内存里，旧文件却被改名，下次永远不会再自动导入。
     pub fn open_default() -> Self {
-        let mut history = Self::open(&Self::path()).unwrap_or_else(|err| {
-            eprintln!("打开历史数据库失败，本次运行的历史不会保存：{err:#}");
-            Self::open_in_memory()
-        });
-        history.import_legacy_json_from(&Self::legacy_path());
-        history
+        match Self::open(&Self::path()) {
+            Ok(mut history) => {
+                history.import_legacy_json_from(&Self::legacy_path());
+                history
+            }
+            Err(err) => {
+                eprintln!("打开历史数据库失败，本次运行的历史不会保存：{err:#}");
+                Self::open_in_memory()
+            }
+        }
     }
 
     pub fn open(path: &Path) -> Result<Self> {
@@ -112,9 +117,12 @@ impl History {
 
     /// 插入一条新记录。若已有原文、译文、语言都相同的记录，则移除旧记录，
     /// 相当于刷新为最新（模型字段以本次为准）；超出上限的旧记录一并清理。
+    ///
+    /// id 在写事务内分配，多个进程同时写入时由数据库串行化，不会撞主键。
     pub fn push(&mut self, mut entry: HistoryEntry) -> Result<()> {
-        entry.id = self.next_id()?;
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "DELETE FROM history WHERE source_text = ?1 AND target_text = ?2 \
              AND source_lang = ?3 AND target_lang = ?4",
@@ -125,6 +133,10 @@ impl History {
                 entry.target_lang
             ],
         )?;
+        let max_id: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) FROM history", [], |row| {
+            row.get(0)
+        })?;
+        entry.id = now_millis().max(max_id.max(0) as u64 + 1);
         tx.execute(
             "INSERT INTO history (id, source_lang, target_lang, model, source_text, target_text) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -161,18 +173,8 @@ impl History {
         self.reload()
     }
 
-    fn next_id(&self) -> Result<u64> {
-        let max_id: i64 = self
-            .conn
-            .query_row("SELECT COALESCE(MAX(id), 0) FROM history", [], |row| {
-                row.get(0)
-            })
-            .context("读取历史最大 id")?;
-        let max_id = max_id.max(0) as u64;
-        Ok(now_millis().max(max_id + 1))
-    }
-
-    /// 导入 0.2.0 的 `history.json`，完成后改名留存，避免重复导入。
+    /// 导入 0.2.0 的 `history.json`。全部写入成功才改名留存；有任何失败则保留原文件，
+    /// 下次启动重试（`push` 自带去重，重试幂等）。
     fn import_legacy_json_from(&mut self, path: &Path) {
         let Ok(text) = std::fs::read_to_string(path) else {
             return;
@@ -181,10 +183,16 @@ impl History {
             Ok(legacy) => {
                 let mut entries = legacy.entries;
                 entries.sort_by_key(|entry| entry.id);
+                let mut failed = false;
                 for entry in &entries {
                     if let Err(err) = self.push(entry.clone()) {
+                        failed = true;
                         eprintln!("导入历史记录失败：{err:#}");
                     }
+                }
+                if failed {
+                    eprintln!("部分记录导入失败，保留 {} 以便下次重试", path.display());
+                    return;
                 }
             }
             Err(err) => eprintln!("忽略无效的旧版历史 {}：{err}", path.display()),
@@ -358,6 +366,29 @@ mod tests {
 
         let _ = std::fs::remove_file(&db);
         let _ = std::fs::remove_file(migrated);
+    }
+
+    #[test]
+    fn import_keeps_legacy_file_when_writes_fail() {
+        let dir = temp_path("legacy-retry");
+        let db = dir.with_extension("db");
+        let legacy = dir.with_extension("json");
+        let migrated = dir.with_extension("json.migrated");
+        std::fs::write(
+            &legacy,
+            r#"{"entries":[{"id":1,"source_lang":"auto","target_lang":"zh","model":"deepseek-chat","source_text":"hello","target_text":"你好"}]}"#,
+        )
+        .unwrap();
+
+        let mut history = History::open(&db).unwrap();
+        // 让写入失败：删掉表
+        history.conn.execute_batch("DROP TABLE history").unwrap();
+        history.import_legacy_json_from(&legacy);
+        assert!(legacy.exists(), "写入失败时必须保留旧文件以便重试");
+        assert!(!migrated.exists());
+
+        let _ = std::fs::remove_file(&db);
+        let _ = std::fs::remove_file(legacy);
     }
 
     #[test]
