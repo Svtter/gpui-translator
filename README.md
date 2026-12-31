@@ -108,3 +108,7 @@ cargo test -- --ignored
 - [gpui](https://github.com/zed-industries/zed) — Zed 编辑器的 GPU 渲染 UI 框架
 - [gpui-component](https://github.com/longbridge/gpui-component) — Longbridge 的 GPUI 组件库
 - [DeepSeek](https://www.deepseek.com) — 翻译能力提供方
+
+## 评审接入探针
+
+> 本段为 hk-rs（review-server）接入验证用的一次性探针，PR 不会合并到 main。
