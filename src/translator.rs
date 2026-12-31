@@ -501,6 +501,7 @@ impl Translator {
             self.set_status("已退出简洁模式", false, cx);
         } else {
             self.compact = true;
+            // viewport_size() 与 resize() 都是内容区尺寸（gpui 内部再加边框），存取同一基准
             self.expanded_window_size = Some(window.viewport_size());
             window.resize(COMPACT_WINDOW_SIZE);
             self.set_status("已切换到简洁模式", false, cx);

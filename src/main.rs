@@ -133,7 +133,10 @@ fn main() {
                     setup_tray(window, cx);
                     #[cfg(not(windows))]
                     let _ = cx;
-                    if always_on_top && !window_pin::set_always_on_top(window, true) {
+                    if window_pin::SUPPORTED
+                        && always_on_top
+                        && !window_pin::set_always_on_top(window, true)
+                    {
                         eprintln!("恢复窗口置顶失败");
                     }
                 });
