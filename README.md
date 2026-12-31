@@ -76,7 +76,7 @@ cargo build --release
 
 Key 在 [platform.deepseek.com](https://platform.deepseek.com) 申请。Key 只保存在本地配置文件中，不会随程序分发。
 
-窗口置顶、简洁模式、历史面板展开状态同样保存在 `config.json`；翻译历史保存在同目录的 `history.json`（最多 200 条）。
+窗口置顶、简洁模式、历史面板展开状态同样保存在 `config.json`；翻译历史保存在同目录的 `history.db`（SQLite，最多 200 条）。
 
 ## 项目结构
 
@@ -87,6 +87,7 @@ src/
 ├── deepseek.rs     DeepSeek 流式请求与 SSE 解析
 ├── history.rs      翻译历史的读写与摘要
 ├── window_pin.rs   Windows 窗口置顶
+├── single_instance.rs  Windows 单实例保护
 └── config.rs       本地配置读写、语言表
 ```
 
