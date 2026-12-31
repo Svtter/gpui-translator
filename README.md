@@ -87,6 +87,7 @@ src/
 ├── deepseek.rs     DeepSeek 流式请求与 SSE 解析
 ├── history.rs      翻译历史的读写与摘要
 ├── window_pin.rs   Windows 窗口置顶
+├── single_instance.rs  Windows 单实例保护
 └── config.rs       本地配置读写、语言表
 ```
 

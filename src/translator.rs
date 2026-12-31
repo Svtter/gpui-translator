@@ -423,6 +423,7 @@ impl Translator {
             return;
         };
         entry.target_text = target;
+        self.history.reload();
         self.history.push(entry);
         self.save_history();
     }
@@ -456,6 +457,7 @@ impl Translator {
     }
 
     fn remove_history(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.history.reload();
         if self.history.remove(id) {
             self.save_history();
             self.set_status("已删除该条历史记录", false, cx);
@@ -464,6 +466,7 @@ impl Translator {
     }
 
     fn clear_history(&mut self, cx: &mut Context<Self>) {
+        self.history.reload();
         self.history.clear();
         self.save_history();
         self.set_status("已清空历史记录", false, cx);

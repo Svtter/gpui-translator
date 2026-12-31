@@ -38,10 +38,34 @@ impl History {
         let Ok(text) = std::fs::read_to_string(&path) else {
             return Self::default();
         };
-        serde_json::from_str(&text).unwrap_or_else(|e| {
-            eprintln!("忽略无效历史 {}：{e}", path.display());
-            Self::default()
-        })
+        match serde_json::from_str(&text) {
+            Ok(history) => history,
+            Err(e) => {
+                // 把坏文件改名留存，否则之后任何一次保存都会把它覆盖掉
+                let backup = path.with_extension("json.bak");
+                let _ = std::fs::rename(&path, &backup);
+                eprintln!(
+                    "忽略无效历史 {}（已备份到 {}）：{e}",
+                    path.display(),
+                    backup.display()
+                );
+                Self::default()
+            }
+        }
+    }
+
+    /// 改动历史前调用：重新读取磁盘上的内容，避免用过期的内存覆盖别处写入的记录。
+    pub fn reload(&mut self) {
+        self.reload_from(&Self::path());
+    }
+
+    fn reload_from(&mut self, path: &std::path::Path) {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
+        if let Ok(loaded) = serde_json::from_str::<History>(&text) {
+            self.entries = loaded.entries;
+        }
     }
 
     pub fn save(&self) -> Result<()> {
@@ -221,5 +245,23 @@ mod tests {
         assert_eq!(preview("hello world", 5), "hell…");
         assert_eq!(preview("中文翻译测试文本", 4), "中文翻…");
         assert_eq!(preview("", 10), "");
+    }
+
+    #[test]
+    fn reload_picks_up_entries_written_by_another_instance() {
+        let path = std::env::temp_dir().join(format!(
+            "gpui-translator-history-{}.json",
+            std::process::id()
+        ));
+        let mut on_disk = History::default();
+        on_disk.push(entry("a", "甲"));
+        std::fs::write(&path, serde_json::to_string(&on_disk).unwrap()).unwrap();
+
+        let mut stale = History::default();
+        stale.reload_from(&path);
+        assert_eq!(stale.entries.len(), 1);
+        assert_eq!(stale.entries[0].source_text, "a");
+
+        let _ = std::fs::remove_file(&path);
     }
 }

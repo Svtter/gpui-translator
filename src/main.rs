@@ -3,6 +3,7 @@
 mod config;
 mod deepseek;
 mod history;
+mod single_instance;
 mod translator;
 #[cfg(windows)]
 mod tray;
@@ -88,6 +89,9 @@ fn setup_tray(window: &mut gpui::Window, cx: &mut gpui::App) {
 
 fn main() {
     install_panic_dialog();
+    if !single_instance::acquire() {
+        return;
+    }
 
     let app = gpui_platform::application().with_assets(gpui_kit_assets::AllAssets);
 
