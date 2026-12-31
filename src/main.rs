@@ -2,15 +2,16 @@
 
 mod config;
 mod deepseek;
+mod history;
 mod translator;
 #[cfg(windows)]
 mod tray;
+mod window_pin;
 
-use gpui::{
-    Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
-};
+use config::AppConfig;
+use gpui::{Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, prelude::*};
 use gpui_component::Root;
-use translator::{Translate, Translator};
+use translator::{COMPACT_WINDOW_SIZE, NORMAL_WINDOW_SIZE, Translate, Translator};
 
 /// 没有控制台时 panic 信息会直接丢失，改为弹窗展示，方便用户反馈。
 #[cfg(windows)]
@@ -103,7 +104,14 @@ fn main() {
         })
         .detach();
 
-        let bounds = Bounds::centered(None, size(px(1040.), px(720.)), cx);
+        let config = AppConfig::load();
+        let always_on_top = config.always_on_top;
+        let window_size = if config.compact {
+            COMPACT_WINDOW_SIZE
+        } else {
+            NORMAL_WINDOW_SIZE
+        };
+        let bounds = Bounds::centered(None, window_size, cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -114,7 +122,7 @@ fn main() {
         };
 
         let open = cx.open_window(options, |window, cx| {
-            let view = cx.new(|cx| Translator::new(window, cx));
+            let view = cx.new(|cx| Translator::new(config, window, cx));
             cx.new(|cx| Root::new(view, window, cx))
         });
         cx.spawn(async move |cx| {
@@ -125,6 +133,12 @@ fn main() {
                     setup_tray(window, cx);
                     #[cfg(not(windows))]
                     let _ = cx;
+                    if window_pin::SUPPORTED
+                        && always_on_top
+                        && !window_pin::set_always_on_top(window, true)
+                    {
+                        eprintln!("恢复窗口置顶失败");
+                    }
                 });
             }
         })
