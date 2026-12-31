@@ -1,8 +1,9 @@
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight, SharedString,
-    Subscription, Task, Window, actions, div, prelude::*, px, relative,
+    App, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight, Pixels, SharedString,
+    Size, Subscription, Task, Window, actions, div, prelude::*, px, relative, size,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, IndexPath, Selectable, Sizable, WindowExt,
@@ -10,7 +11,10 @@ use gpui_component::{
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     label::Label,
+    list::ListItem,
     notification::{Notification, NotificationType},
+    resizable::{h_resizable, resizable_panel},
+    scroll::ScrollableElement,
     select::{Select, SelectEvent, SelectState},
     tooltip::Tooltip,
     v_flex,
@@ -20,11 +24,18 @@ use gpui_kit_assets::IconName;
 use crate::{
     config::{AUTO, AppConfig, LANGUAGES, Language, MODELS, language_by_code, language_by_name},
     deepseek::{TranslateEvent, TranslateRequest, spawn_translate},
+    history::{History, HistoryEntry, now_millis, preview, relative_time},
+    window_pin,
 };
 
 actions!(translator, [Translate]);
 
 type LanguageSelect = SelectState<Vec<SharedString>>;
+
+/// 常规模式的窗口内容尺寸。
+pub const NORMAL_WINDOW_SIZE: Size<Pixels> = size(px(1040.), px(720.));
+/// 简洁模式的窗口内容尺寸。
+pub const COMPACT_WINDOW_SIZE: Size<Pixels> = size(px(560.), px(520.));
 
 pub struct Translator {
     config: AppConfig,
@@ -37,10 +48,18 @@ pub struct Translator {
     source_text: Entity<TextareaState>,
     target_text: Entity<TextareaState>,
     settings_open: bool,
+    history: History,
+    history_open: bool,
+    compact: bool,
+    /// 进入简洁模式前的窗口内容尺寸，退出时恢复。
+    expanded_window_size: Option<Size<Pixels>>,
     translating: bool,
+    /// 翻译中请求的原文快照，成功后连同译文写入历史。
+    pending_entry: Option<HistoryEntry>,
     status: String,
     status_is_error: bool,
     task: Option<Task<()>>,
+    window_flags_applied: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -62,8 +81,10 @@ fn language_index(code: &str, include_auto: bool) -> usize {
 }
 
 impl Translator {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let config = AppConfig::load();
+    pub fn new(config: AppConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let history = History::load();
+        let history_open = config.history_open;
+        let compact = config.compact;
 
         let api_key = cx.new(|cx| {
             InputState::new(window, cx)
@@ -178,6 +199,12 @@ impl Translator {
         ];
 
         let mut this = Self {
+            history,
+            history_open,
+            compact,
+            expanded_window_size: None,
+            pending_entry: None,
+            window_flags_applied: false,
             config,
             focus_handle: cx.focus_handle(),
             api_key,
@@ -206,6 +233,12 @@ impl Translator {
         }
     }
 
+    fn save_history(&self) {
+        if let Err(err) = self.history.save() {
+            eprintln!("保存历史失败：{err:#}");
+        }
+    }
+
     fn set_status(&mut self, message: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
         self.status = message.into();
         self.status_is_error = is_error;
@@ -215,6 +248,25 @@ impl Translator {
     fn selected_language(&self, select: &Entity<LanguageSelect>, cx: &App) -> Option<Language> {
         let name = select.read(cx).selected_value().cloned()?;
         language_by_name(&name)
+    }
+
+    /// 同时更新两个语言下拉与配置。`set_selected_value` 不保证触发 Confirm 事件，所以配置也一并写入。
+    fn apply_languages(
+        &mut self,
+        source: Language,
+        target: Language,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.source_lang.update(cx, |state, cx| {
+            state.set_selected_value(&SharedString::from(source.name), window, cx)
+        });
+        self.target_lang.update(cx, |state, cx| {
+            state.set_selected_value(&SharedString::from(target.name), window, cx)
+        });
+        self.config.source_lang = source.code.to_string();
+        self.config.target_lang = target.code.to_string();
+        self.save_config();
     }
 
     fn on_language_changed(&mut self, cx: &mut Context<Self>) {
@@ -260,6 +312,14 @@ impl Translator {
             .unwrap_or(LANGUAGES[0]);
 
         self.translating = true;
+        self.pending_entry = Some(HistoryEntry {
+            id: 0,
+            source_lang: source.code.to_string(),
+            target_lang: target.code.to_string(),
+            model: self.config.model.clone(),
+            source_text: text.clone(),
+            target_text: String::new(),
+        });
         self.set_status("翻译中…", false, cx);
         self.target_text
             .update(cx, |state, cx| state.set_value("", window, cx));
@@ -325,11 +385,13 @@ impl Translator {
     ) {
         self.translating = false;
         self.task = None;
+        let pending = self.pending_entry.take();
         if ok {
-            let text = self.target_text.read(cx).value().trim().is_empty();
-            if text {
+            let text = self.target_text.read(cx).value().trim().to_string();
+            if text.is_empty() {
                 self.set_status("模型没有返回任何内容", true, cx);
             } else {
+                self.record_history(pending, text);
                 self.set_status(
                     format!(
                         "完成 · {:.1}s · {}",
@@ -358,6 +420,98 @@ impl Translator {
         cx.notify();
     }
 
+    fn record_history(&mut self, pending: Option<HistoryEntry>, target: String) {
+        let Some(mut entry) = pending else {
+            return;
+        };
+        entry.target_text = target;
+        self.history.push(entry);
+        self.save_history();
+    }
+
+    fn toggle_history(&mut self, cx: &mut Context<Self>) {
+        self.history_open = !self.history_open;
+        self.config.history_open = self.history_open;
+        self.save_config();
+        cx.notify();
+    }
+
+    fn restore_history(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.translating {
+            self.set_status("翻译中，无法载入历史记录", true, cx);
+            return;
+        }
+        let Some(entry) = self.history.get(id).cloned() else {
+            return;
+        };
+        let source = language_by_code(&entry.source_lang).unwrap_or(AUTO);
+        let target = language_by_code(&entry.target_lang).unwrap_or(LANGUAGES[0]);
+        self.apply_languages(source, target, window, cx);
+        self.source_text.update(cx, |state, cx| {
+            state.set_value(entry.source_text, window, cx)
+        });
+        self.target_text.update(cx, |state, cx| {
+            state.set_value(entry.target_text, window, cx)
+        });
+        self.set_status("已载入历史记录，可编辑后重新翻译", false, cx);
+        cx.notify();
+    }
+
+    fn remove_history(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.history.remove(id) {
+            self.save_history();
+            self.set_status("已删除该条历史记录", false, cx);
+        }
+        cx.notify();
+    }
+
+    fn clear_history(&mut self, cx: &mut Context<Self>) {
+        self.history.clear();
+        self.save_history();
+        self.set_status("已清空历史记录", false, cx);
+        cx.notify();
+    }
+
+    fn toggle_pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on_top = !self.config.always_on_top;
+        if window_pin::set_always_on_top(window, on_top) {
+            self.config.always_on_top = on_top;
+            self.save_config();
+            self.set_status(
+                if on_top {
+                    "窗口已置顶"
+                } else {
+                    "已取消窗口置顶"
+                },
+                false,
+                cx,
+            );
+        } else {
+            self.set_status("窗口置顶设置失败", true, cx);
+        }
+        cx.notify();
+    }
+
+    fn toggle_compact(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compact {
+            self.compact = false;
+            window.resize(
+                self.expanded_window_size
+                    .take()
+                    .unwrap_or(NORMAL_WINDOW_SIZE),
+            );
+            self.set_status("已退出简洁模式", false, cx);
+        } else {
+            self.compact = true;
+            self.expanded_window_size = Some(window.viewport_size());
+            window.resize(COMPACT_WINDOW_SIZE);
+            self.set_status("已切换到简洁模式", false, cx);
+        }
+        self.config.compact = self.compact;
+        self.save_config();
+        cx.notify();
+    }
+
     fn swap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let source = self
             .selected_language(&self.source_lang, cx)
@@ -376,15 +530,7 @@ impl Translator {
             source
         };
 
-        self.source_lang.update(cx, |state, cx| {
-            state.set_selected_value(&SharedString::from(new_source.name), window, cx)
-        });
-        self.target_lang.update(cx, |state, cx| {
-            state.set_selected_value(&SharedString::from(new_target.name), window, cx)
-        });
-        self.config.source_lang = new_source.code.to_string();
-        self.config.target_lang = new_target.code.to_string();
-        self.save_config();
+        self.apply_languages(new_source, new_target, window, cx);
 
         if !self.translating {
             let source_text = self.source_text.read(cx).value().to_string();
@@ -426,6 +572,23 @@ impl Translator {
         cx.notify();
     }
 
+    fn icon_button(
+        &self,
+        id: &'static str,
+        icon: IconName,
+        tooltip: &'static str,
+        selected: bool,
+        on_click: impl Fn(&mut Self, &gpui::ClickEvent, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .icon(icon)
+            .ghost()
+            .selected(selected)
+            .tooltip(tooltip)
+            .on_click(cx.listener(on_click))
+    }
+
     fn render_header(
         &self,
         theme: &gpui_component::Theme,
@@ -453,20 +616,124 @@ impl Translator {
                     ),
             )
             .child(div().flex_1())
+            .child(self.icon_button(
+                "toggle-history",
+                IconName::Clock,
+                "历史记录",
+                self.history_open,
+                |this, _, _, cx| this.toggle_history(cx),
+                cx,
+            ))
+            .when(window_pin::SUPPORTED, |this| {
+                this.child(self.icon_button(
+                    "toggle-pin",
+                    IconName::Pin,
+                    "窗口置顶",
+                    self.config.always_on_top,
+                    |this, _, window, cx| this.toggle_pin(window, cx),
+                    cx,
+                ))
+            })
+            .child(self.icon_button(
+                "toggle-compact",
+                IconName::Minimize2,
+                "简洁模式",
+                false,
+                |this, _, window, cx| this.toggle_compact(window, cx),
+                cx,
+            ))
+            .child(self.icon_button(
+                "toggle-settings",
+                IconName::Settings,
+                "设置",
+                self.settings_open,
+                |this, _, _, cx| this.toggle_settings(cx),
+                cx,
+            ))
+    }
+
+    fn render_compact_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .items_center()
+            .gap_2()
             .child(
-                Button::new("toggle-settings")
-                    .icon(IconName::Settings)
-                    .ghost()
-                    .selected(self.settings_open)
-                    .tooltip("设置")
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx))),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Select::new(&self.source_lang)),
             )
+            .child(
+                Button::new("swap-compact")
+                    .icon(IconName::ArrowLeftRight)
+                    .ghost()
+                    .tooltip("交换语言与文本")
+                    .on_click(cx.listener(|this, _, window, cx| this.swap(window, cx))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Select::new(&self.target_lang)),
+            )
+            .when(window_pin::SUPPORTED, |this| {
+                this.child(self.icon_button(
+                    "toggle-pin",
+                    IconName::Pin,
+                    "窗口置顶",
+                    self.config.always_on_top,
+                    |this, _, window, cx| this.toggle_pin(window, cx),
+                    cx,
+                ))
+            })
+            .child(self.icon_button(
+                "toggle-compact",
+                IconName::Maximize2,
+                "退出简洁模式",
+                false,
+                |this, _, window, cx| this.toggle_compact(window, cx),
+                cx,
+            ))
+            .child(self.icon_button(
+                "toggle-settings",
+                IconName::Settings,
+                "设置",
+                self.settings_open,
+                |this, _, _, cx| this.toggle_settings(cx),
+                cx,
+            ))
     }
 
     fn render_settings(&self, theme: &gpui_component::Theme) -> impl IntoElement {
         // 同一调用点创建的 Label 共享默认 id，必须显式区分，否则无障碍树节点重复
         let label = |id: &'static str, text: &'static str| {
             Label::new(text).id(id).text_color(theme.muted_foreground)
+        };
+        let model_row = h_flex()
+            .items_center()
+            .gap_3()
+            .child(label("label-model", "模型").w(px(72.)))
+            .child(div().flex_1().child(Select::new(&self.model)));
+        let base_url_row = h_flex()
+            .items_center()
+            .gap_3()
+            .child(label("label-base-url", "接口地址").w(px(72.)))
+            .child(div().flex_1().child(Input::new(&self.base_url)));
+        let rows = if self.compact {
+            v_flex()
+                .gap_3()
+                .child(model_row)
+                .child(base_url_row)
+                .into_any_element()
+        } else {
+            h_flex()
+                .items_center()
+                .gap_3()
+                .child(label("label-model", "模型").w(px(72.)))
+                .child(div().w(px(220.)).child(Select::new(&self.model)))
+                .child(div().flex_1())
+                .child(label("label-base-url", "接口地址"))
+                .child(div().w(px(360.)).child(Input::new(&self.base_url)))
+                .into_any_element()
         };
         v_flex()
             .id("settings")
@@ -487,16 +754,7 @@ impl Translator {
                             .child(Input::new(&self.api_key).mask_toggle()),
                     ),
             )
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_3()
-                    .child(label("label-model", "模型").w(px(72.)))
-                    .child(div().w(px(220.)).child(Select::new(&self.model)))
-                    .child(div().flex_1())
-                    .child(label("label-base-url", "接口地址"))
-                    .child(div().w(px(360.)).child(Input::new(&self.base_url))),
-            )
+            .child(rows)
             .child(
                 Label::new(format!("设置会自动保存到：{}", AppConfig::path().display()))
                     .text_xs()
@@ -512,6 +770,146 @@ impl Translator {
                     )
                 },
             )
+    }
+
+    fn render_history(
+        &self,
+        theme: &gpui_component::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let entries = &self.history.entries;
+        let now = now_millis();
+        let mut items = Vec::new();
+        for entry in entries {
+            items.push(self.render_history_item(entry, now, theme, cx));
+        }
+        let list = if entries.is_empty() {
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(
+                    Icon::new(IconName::FileClock)
+                        .with_size(gpui_component::Size::Large)
+                        .text_color(theme.muted_foreground),
+                )
+                .child(
+                    Label::new("暂无历史记录")
+                        .text_sm()
+                        .text_color(theme.muted_foreground),
+                )
+                .child(
+                    Label::new("翻译成功后会自动保存到这里")
+                        .text_xs()
+                        .text_color(theme.muted_foreground),
+                )
+                .into_any_element()
+        } else {
+            v_flex()
+                .id("history-list")
+                .flex_1()
+                .min_h_0()
+                .gap_1()
+                .children(items)
+                .overflow_y_scrollbar()
+                .into_any_element()
+        };
+        v_flex()
+            .size_full()
+            .min_w_0()
+            .gap_3()
+            .p_3()
+            .pr_4()
+            .rounded_xl()
+            .border_1()
+            .border_color(theme.sidebar_border)
+            .bg(theme.sidebar)
+            .text_color(theme.sidebar_foreground)
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .px_1()
+                    .child(
+                        h_flex()
+                            .items_baseline()
+                            .gap_2()
+                            .child(
+                                Label::new("历史记录")
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .when(!entries.is_empty(), |this| {
+                                this.child(
+                                    Label::new(format!("{} 条", entries.len()))
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground),
+                                )
+                            }),
+                    )
+                    .child(
+                        Button::new("history-clear")
+                            .icon(IconName::Trash)
+                            .ghost()
+                            .small()
+                            .label("清空")
+                            .disabled(entries.is_empty())
+                            .on_click(cx.listener(|this, _, _, cx| this.clear_history(cx))),
+                    ),
+            )
+            .child(list)
+    }
+
+    fn render_history_item(
+        &self,
+        entry: &HistoryEntry,
+        now: u64,
+        theme: &gpui_component::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let id = entry.id;
+        let source_name =
+            language_by_code(&entry.source_lang).map_or(entry.source_lang.as_str(), |l| l.name);
+        let target_name =
+            language_by_code(&entry.target_lang).map_or(entry.target_lang.as_str(), |l| l.name);
+        let meta = format!("{} · {source_name} → {target_name}", relative_time(id, now));
+        let remove = Rc::new(cx.listener(move |this, _, _, cx| this.remove_history(id, cx)));
+        ListItem::new(("history-entry", id))
+            .on_click(cx.listener(move |this, _, window, cx| this.restore_history(id, window, cx)))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .py_1()
+                    .child(
+                        Label::new(preview(&entry.source_text, 60))
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate(),
+                    )
+                    .child(
+                        Label::new(preview(&entry.target_text, 80))
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .line_clamp(2),
+                    )
+                    .child(
+                        Label::new(meta)
+                            .text_xs()
+                            .text_color(theme.muted_foreground),
+                    ),
+            )
+            .suffix(move |_, _| {
+                let remove = remove.clone();
+                Button::new(("history-remove", id))
+                    .icon(IconName::X)
+                    .ghost()
+                    .small()
+                    .on_click(move |event, window, cx| remove(event, window, cx))
+            })
     }
 
     fn render_language_bar(
@@ -549,7 +947,26 @@ impl Translator {
             )
     }
 
-    fn render_panes(&self, theme: &gpui_component::Theme) -> impl IntoElement {
+    fn render_panes(&self, theme: &gpui_component::Theme, compact: bool) -> impl IntoElement {
+        if compact {
+            return v_flex()
+                .flex_1()
+                .min_h_0()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(Textarea::new(&self.source_text).size_full()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(Textarea::new(&self.target_text).size_full().readonly(true)),
+                )
+                .into_any_element();
+        }
         h_flex()
             .flex_1()
             .min_h_0()
@@ -595,12 +1012,14 @@ impl Translator {
                             .readonly(true),
                     ),
             )
+            .into_any_element()
     }
 
     fn render_footer(
         &self,
         theme: &gpui_component::Theme,
         cx: &mut Context<Self>,
+        compact: bool,
     ) -> impl IntoElement {
         let status_color = if self.status_is_error {
             theme.danger
@@ -609,17 +1028,24 @@ impl Translator {
         } else {
             theme.muted_foreground
         };
+        let clear = Button::new("clear")
+            .icon(IconName::Trash)
+            .ghost()
+            .tooltip("清空")
+            .disabled(self.translating)
+            .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx)));
+        let copy = Button::new("copy")
+            .icon(IconName::Copy)
+            .tooltip("复制译文")
+            .on_click(cx.listener(|this, _, _, cx| this.copy(cx)));
         h_flex()
             .items_center()
             .gap_3()
-            .child(
-                Button::new("clear")
-                    .icon(IconName::Trash)
-                    .ghost()
-                    .label("清空")
-                    .disabled(self.translating)
-                    .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
-            )
+            .child(if compact {
+                clear
+            } else {
+                clear.label("清空")
+            })
             .child(
                 div()
                     .id("status")
@@ -640,12 +1066,11 @@ impl Translator {
                             .text_ellipsis(),
                     ),
             )
-            .child(
-                Button::new("copy")
-                    .icon(IconName::Copy)
-                    .label("复制译文")
-                    .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
-            )
+            .child(if compact {
+                copy
+            } else {
+                copy.label("复制译文")
+            })
             .child(
                 Button::new("translate")
                     .icon(IconName::Sparkles)
@@ -656,6 +1081,38 @@ impl Translator {
                     .on_click(cx.listener(|this, _, window, cx| this.translate(window, cx))),
             )
     }
+
+    fn render_body(
+        &self,
+        theme: &gpui_component::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let content = v_flex()
+            .size_full()
+            .min_w_0()
+            .gap_4()
+            .when(self.history_open, |this| this.pl_4())
+            .child(self.render_language_bar(theme, cx))
+            .child(self.render_panes(theme, false))
+            .child(self.render_footer(theme, cx, false));
+        if !self.history_open {
+            return content.into_any_element();
+        }
+        div()
+            .flex_1()
+            .min_h_0()
+            .child(
+                h_resizable("main")
+                    .child(
+                        resizable_panel()
+                            .size(px(300.))
+                            .size_range(px(240.)..px(520.))
+                            .child(self.render_history(theme, cx)),
+                    )
+                    .child(resizable_panel().child(content)),
+            )
+            .into_any_element()
+    }
 }
 
 impl Focusable for Translator {
@@ -665,23 +1122,41 @@ impl Focusable for Translator {
 }
 
 impl Render for Translator {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        if !self.window_flags_applied {
+            self.window_flags_applied = true;
+            if self.config.always_on_top {
+                window_pin::set_always_on_top(window, true);
+            }
+        }
+        let (padding, gap) = if self.compact {
+            (px(8.), px(8.))
+        } else {
+            (px(24.), px(16.))
+        };
         v_flex()
             .key_context("Translator")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &Translate, window, cx| this.translate(window, cx)))
             .size_full()
-            .gap_4()
-            .p_6()
+            .gap(gap)
+            .p(padding)
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(self.render_header(&theme, cx))
+            .when(self.compact, |this| this.child(self.render_compact_bar(cx)))
+            .when(!self.compact, |this| {
+                this.child(self.render_header(&theme, cx))
+            })
             .when(self.settings_open, |this| {
                 this.child(self.render_settings(&theme))
             })
-            .child(self.render_language_bar(&theme, cx))
-            .child(self.render_panes(&theme))
-            .child(self.render_footer(&theme, cx))
+            .when(self.compact, |this| {
+                this.child(self.render_panes(&theme, true))
+                    .child(self.render_footer(&theme, cx, true))
+            })
+            .when(!self.compact, |this| {
+                this.child(self.render_body(&theme, cx))
+            })
     }
 }

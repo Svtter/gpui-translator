@@ -21,6 +21,9 @@
   `%APPDATA%\gpui-translator\config.json`（Linux/macOS 为 `~/.config/gpui-translator/config.json`）
 - **语言选择**：原文「自动检测」或指定语言，译文 14 种语言，一键交换原文/译文
 - **智能规则**：原文「自动检测」+ 译文「中文」时，若原文已是中文则自动改为译成英文
+- **翻译历史**：翻译成功自动保存（最多 200 条），左侧面板可拖宽，点击条目回填原文 / 译文 / 语言，可单条删除或清空
+- **窗口置顶**（Windows）：标题栏图钉按钮切换，重启后保持
+- **简洁模式**：一键缩为 560×520 的小窗，原文 / 译文上下堆叠，退出时恢复原尺寸
 - **系统托盘**（Windows）：关闭窗口时缩到托盘，左键/双击恢复，右键菜单退出
 - **快捷键**：`Ctrl+Enter`（macOS 为 `Cmd+Enter`）翻译
 - **错误提示**：HTTP 401 / 402 / 429 / 5xx 等附中文说明；Key 无效时自动展开设置面板
@@ -73,6 +76,8 @@ cargo build --release
 
 Key 在 [platform.deepseek.com](https://platform.deepseek.com) 申请。Key 只保存在本地配置文件中，不会随程序分发。
 
+窗口置顶、简洁模式、历史面板展开状态同样保存在 `config.json`；翻译历史保存在同目录的 `history.json`（最多 200 条）。
+
 ## 项目结构
 
 ```
@@ -80,6 +85,8 @@ src/
 ├── main.rs         窗口入口、快捷键绑定
 ├── translator.rs   界面与交互（gpui-component）
 ├── deepseek.rs     DeepSeek 流式请求与 SSE 解析
+├── history.rs      翻译历史的读写与摘要
+├── window_pin.rs   Windows 窗口置顶
 └── config.rs       本地配置读写、语言表
 ```
 

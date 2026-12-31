@@ -2,13 +2,18 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// 旧版本配置文件缺少的字段按 [`AppConfig::default`] 补齐。
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     pub api_key: String,
     pub base_url: String,
     pub model: String,
     pub source_lang: String,
     pub target_lang: String,
+    pub always_on_top: bool,
+    pub compact: bool,
+    pub history_open: bool,
 }
 
 impl Default for AppConfig {
@@ -19,6 +24,9 @@ impl Default for AppConfig {
             model: "deepseek-chat".into(),
             source_lang: "auto".into(),
             target_lang: "zh".into(),
+            always_on_top: false,
+            compact: false,
+            history_open: false,
         }
     }
 }
