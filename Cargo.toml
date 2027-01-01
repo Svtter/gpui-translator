@@ -1,6 +1,6 @@
 [package]
 name = "gpui-translator"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "DeepSeek 桌面翻译工具 —— 基于 GPUI + Rust 的流式翻译客户端"
 authors = ["修昊 (Svtter)"]

@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2027-01-01
+
 ### Changed
 
 - 翻译历史改用 SQLite（`history.db`，与 `config.json` 同目录）存储，替代 `history.json`；旧文件在首次启动时自动导入并改名 `history.json.migrated` 留存
